@@ -1205,6 +1205,10 @@
       "can_use_next_plan": {
         "title": "Use next plan",
         "description": "Allow this role to configure auto-applied next plans."
+      },
+      "can_use_my_hosts": {
+        "title": "Use My Hosts",
+        "description": "Let this role's admins rename, reorder and hide servers for their own users. When off, the page is hidden and their changes stop applying. Roles that can create or edit hosts never get it."
       }
     }
   },
@@ -4483,5 +4487,41 @@
     "updateCommandLabel": "Connect via SSH and run:",
     "closeBanner": "Close update notification",
     "needsUpdate": "Needs update"
+  },
+  "hostPreferences": {
+    "title": "My Hosts",
+    "description": "Change server names, order and visibility for your own users only. The panel's shared hosts are not changed.",
+    "subscriptionNote": "Names, order, and visible or hidden hosts are reflected in your users’ subscription links and copied configurations.",
+    "save": "Save changes",
+    "saved": "Host preferences saved",
+    "saveFailed": "Could not save host preferences",
+    "remarkRequired": "A server name cannot be empty",
+    "custom": "Custom",
+    "hostName": "Host name",
+    "enabled": "Show to my users",
+    "shown": "Visible",
+    "hidden": "Hidden",
+    "visibilityHint": "When off, this server is left out of your users’ subscriptions.",
+    "resetName": "Reset name",
+    "resetOrder": "Reset order",
+    "resetAll": "Reset all",
+    "resetOrderTitle": "Reset host order?",
+    "resetOrderConfirm": "Restore the default host order? Custom names and hidden hosts will stay unchanged.",
+    "resetAllTitle": "Reset all host preferences?",
+    "resetAllConfirm": "Reset all custom host names, order, and hidden hosts?",
+    "confirm": "OK",
+    "cancel": "Cancel",
+    "search": "Search hosts",
+    "noResults": "No hosts match your search",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "dragToReorder": "Drag to reorder",
+    "listChanged": "The host list has changed. It was reloaded; review it and save again.",
+    "resetDone": "All host preferences were reset",
+    "forbidden": "Your account cannot change My Hosts right now.",
+    "invalidRemark": "A server name is not valid. Check the variables in braces.",
+    "limited": "Your account is limited, so changes cannot be saved right now.",
+    "loadFailed": "My Hosts is not available for your account.",
+    "originalLabel": "Original name"
   }
 }

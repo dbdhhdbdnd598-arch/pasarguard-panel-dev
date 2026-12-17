@@ -407,6 +407,7 @@ export const AdminStatus = {
 export interface RoleFeatures {
   can_use_reset_strategy?: boolean;
   can_use_next_plan?: boolean;
+  can_use_my_hosts?: boolean;
 }
 
 export interface RoleAccess {

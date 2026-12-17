@@ -1194,6 +1194,10 @@
       "can_use_next_plan": {
         "title": "使用下一计划",
         "description": "允许此角色配置自动应用的下一计划。"
+      },
+      "can_use_my_hosts": {
+        "title": "使用我的主机",
+        "description": "允许此角色的管理员为自己的用户重命名、排序和隐藏服务器。关闭后页面会隐藏，他们的更改也不再生效。可以创建或编辑主机的角色无法使用。"
       }
     }
   },
@@ -4485,5 +4489,41 @@
     "updateCommandLabel": "通过 SSH 连接并运行:",
     "closeBanner": "关闭更新通知",
     "needsUpdate": "需要更新"
+  },
+  "hostPreferences": {
+    "title": "我的主机",
+    "description": "仅为您自己的用户更改服务器名称、顺序和可见性。面板的共享主机不会改变。",
+    "subscriptionNote": "名称、顺序以及显示或隐藏的主机会同步到您的用户的订阅链接和复制的配置中。",
+    "save": "保存更改",
+    "saved": "主机偏好已保存",
+    "saveFailed": "无法保存主机偏好",
+    "remarkRequired": "服务器名称不能为空",
+    "custom": "自定义",
+    "hostName": "主机名称",
+    "enabled": "向我的用户显示",
+    "shown": "显示",
+    "hidden": "隐藏",
+    "visibilityHint": "关闭后，此服务器不会出现在您的用户的订阅中。",
+    "resetName": "重置名称",
+    "resetOrder": "重置顺序",
+    "resetAll": "全部重置",
+    "resetOrderTitle": "重置主机顺序？",
+    "resetOrderConfirm": "恢复默认主机顺序？自定义名称和隐藏的主机将保持不变。",
+    "resetAllTitle": "重置所有主机偏好？",
+    "resetAllConfirm": "重置所有自定义主机名称、顺序和隐藏的主机？",
+    "confirm": "确定",
+    "cancel": "取消",
+    "search": "搜索主机",
+    "noResults": "没有匹配的主机",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "dragToReorder": "拖动以调整顺序",
+    "listChanged": "主机列表已更改并已重新加载。请检查后再次保存。",
+    "resetDone": "所有主机偏好已重置",
+    "forbidden": "您的账户目前无法更改“我的主机”。",
+    "invalidRemark": "服务器名称无效。请检查大括号中的变量。",
+    "limited": "您的账户已受限，暂时无法保存更改。",
+    "loadFailed": "您的账户无法使用“我的主机”。",
+    "originalLabel": "原名称"
   }
 }
