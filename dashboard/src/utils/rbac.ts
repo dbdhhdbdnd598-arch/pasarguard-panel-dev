@@ -33,6 +33,11 @@ export const hasScopeAll = (admin: AdminDetails | null | undefined, resource: st
   return value === true || isScopeAllValue(value)
 }
 
+export const canUseSubPages = (admin: AdminDetails | null | undefined) => {
+  if (!admin) return false
+  return isOwner(admin) || admin.role?.features?.can_use_sub_pages !== false
+}
+
 export const canPersonalizeHosts = (admin: AdminDetails | null | undefined) => {
   if (!admin || isOwner(admin)) return false
   if (admin.role?.features?.can_use_my_hosts === false) return false
@@ -77,6 +82,7 @@ export const canAccessRoute = (admin: AdminDetails | null | undefined, pathname:
   if (pathname.startsWith('/users')) return hasPermission(admin, 'users', 'read')
   if (pathname.startsWith('/statistics')) return hasPermission(admin, 'nodes', 'stats')
   if (pathname.startsWith('/host-preferences')) return canPersonalizeHosts(admin)
+  if (pathname.startsWith('/subscription-pages')) return canUseSubPages(admin)
   if (pathname.startsWith('/hosts')) return canReadResourcePage(admin, 'hosts')
   if (pathname.startsWith('/groups')) return canReadResourcePage(admin, 'groups')
   if (pathname === '/templates') return canReadResourcePage(admin, 'templates') || canReadResourcePage(admin, 'client_templates')

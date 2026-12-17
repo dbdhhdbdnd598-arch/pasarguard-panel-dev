@@ -124,7 +124,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   },
 ]
 
-export const FEATURE_KEYS: Array<keyof RoleFeatures> = ['can_use_reset_strategy', 'can_use_next_plan', 'can_use_my_hosts']
+export const FEATURE_KEYS: Array<keyof RoleFeatures> = ['can_use_reset_strategy', 'can_use_next_plan', 'can_use_my_hosts', 'can_use_sub_pages']
 
 const VALID_PERMISSION_ACTIONS = PERMISSION_GROUPS.reduce<Record<string, Set<string>>>((acc, group) => {
   for (const item of group.actions) {
@@ -270,6 +270,7 @@ const featuresSchema = z.object({
   can_use_reset_strategy: z.boolean(),
   can_use_next_plan: z.boolean(),
   can_use_my_hosts: z.boolean(),
+  can_use_sub_pages: z.boolean(),
 })
 
 const accessSchema = z.object({
@@ -317,6 +318,7 @@ export const defaultAdminRoleFeatures = (): AdminRoleFormValues['features'] => (
   can_use_reset_strategy: true,
   can_use_next_plan: true,
   can_use_my_hosts: true,
+  can_use_sub_pages: true,
 })
 
 export const defaultAdminRoleAccess = (): AdminRoleFormValues['access'] => ({
@@ -374,6 +376,7 @@ export const adminRoleFormFromResponse = (role: AdminRoleResponse): AdminRoleFor
     can_use_reset_strategy: role.features?.can_use_reset_strategy ?? true,
     can_use_next_plan: role.features?.can_use_next_plan ?? true,
     can_use_my_hosts: role.features?.can_use_my_hosts ?? true,
+    can_use_sub_pages: role.features?.can_use_sub_pages ?? true,
   },
   access: {
     require_template: role.access?.require_template ?? false,
