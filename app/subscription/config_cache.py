@@ -13,6 +13,8 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.core.host_preferences import preferences_cache_key
+
 SUB_CONFIG_CACHE_TTL_S = 15
 SUB_CONFIG_CACHE_MAX = 4096
 
@@ -32,6 +34,7 @@ def make_sub_config_key(
     status = getattr(user, "status", None)
     status_key = status.value if hasattr(status, "value") else status
     inbounds = getattr(user, "inbounds", None) or ()
+    host_preferences_key = preferences_cache_key(getattr(getattr(user, "admin", None), "host_preferences", None))
     proxy_settings = getattr(user, "proxy_settings", None)
     # Every protocol builder reads per-user proxy settings. In particular, a
     # cached links subscription otherwise keeps old Shadowsocks credentials
@@ -51,6 +54,7 @@ def make_sub_config_key(
         getattr(user, "used_traffic", None) if config_format == "wireguard" else None,
         expire_key,
         tuple(inbounds),
+        host_preferences_key,
         proxy_key,
     )
 

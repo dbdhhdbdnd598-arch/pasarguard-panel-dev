@@ -212,6 +212,7 @@ async def _prepare_subscription_inbound_data(
         dns = list(wg_over.dns) if wg_over.dns else None
 
         return SubscriptionInboundData(
+            id=host.id,
             remark=host.remark,
             inbound_tag=host.inbound_tag,
             protocol=protocol,
@@ -250,6 +251,7 @@ async def _prepare_subscription_inbound_data(
         if reason := _mtproto_unserved_reason(link_type, inbound_config, link_domains, _string_list(host.address)):
             logger.warning(f'MTProto host "{host.id}" gives no link: {reason}')
         return SubscriptionInboundData(
+            id=host.id,
             remark=host.remark,
             inbound_tag=host.inbound_tag,
             protocol=protocol,
@@ -576,6 +578,7 @@ async def _prepare_subscription_inbound_data(
         )
 
     return SubscriptionInboundData(
+        id=host.id,
         remark=host.remark,
         inbound_tag=host.inbound_tag,
         protocol=protocol,
@@ -613,7 +616,8 @@ class HostManager:
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
-    STATE_CACHE_KEY = "state_v8"
+    # v9: include host id in prepared subscription data for per-admin host personalization.
+    STATE_CACHE_KEY = "state_v9"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
@@ -674,6 +678,8 @@ class HostManager:
                 try:
                     host_id = int(host_id_str)
                     if isinstance(host_data, dict):
+                        # Older cached entries predate host IDs in subscription data.
+                        host_data.setdefault("id", host_id)
                         converted_state[host_id] = SubscriptionInboundData.model_validate(host_data)
                     else:
                         converted_state[host_id] = host_data
