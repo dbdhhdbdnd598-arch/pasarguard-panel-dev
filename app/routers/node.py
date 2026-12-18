@@ -265,7 +265,7 @@ async def connect_node(
     admin: AdminDetails = Depends(require_permission("nodes", "create")),
 ):
     """Register a node from the connection string its installer printed."""
-    return await node_operator.create_node(db, payload.to_node_create(), admin)
+    return await node_operator.register_node(db, payload, admin)
 
 
 @router.get("/{node_id}", response_model=NodeResponse)

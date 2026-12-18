@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from PasarGuardNodeBridge import Health, NodeAPIError, PasarGuardNode
 from PasarGuardNodeBridge.common import service_pb2 as service
 from PasarGuardNodeBridge.storage import LifecycleStatus
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import notification
@@ -38,6 +39,7 @@ from app.models.node import (
     BulkNodesActionResponse,
     BulkNodeSelection,
     NodeClearUsageQuery,
+    NodeConnect,
     NodeCoreUpdate,
     NodeCreate,
     NodeGeoFilesUpdate,
@@ -723,6 +725,22 @@ class NodeOperation(BaseOperation):
         asyncio.create_task(notification.create_node(node, admin.username))
 
         return node
+
+    async def register_node(self, db: AsyncSession, payload: NodeConnect, admin: AdminDetails) -> NodeResponse:
+        """Register a node from the connection string its installer printed.
+
+        The string identifies one physical node, so an endpoint that is already registered is refused rather than
+        added a second time. The response leaves the API key out: the admin already holds it in the string.
+        """
+        new_node = payload.to_node_create()
+        address, port = new_node.address, new_node.port
+        existing = await db.scalar(select(Node.id).where(Node.address == address, Node.port == port).limit(1))
+        if existing is not None:
+            await self.raise_error(
+                message=f"A node with address {address}:{port} is already registered", code=409, db=db
+            )
+        node = await self.create_node(db, new_node, admin)
+        return node.model_copy(update={"api_key": None})
 
     async def modify_node(self, db: AsyncSession, node_id: int, modified_node: NodeModify, admin: AdminDetails) -> Node:
         db_node = await self.get_validated_node(db=db, node_id=node_id)
