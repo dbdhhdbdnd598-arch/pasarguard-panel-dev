@@ -21,6 +21,7 @@ import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
 import { LoaderButton } from '@/components/ui/loader-button'
 import { inferNodeVerification, nodeVerificationPayload, type NodeFormValues } from '@/features/nodes/forms/node-form'
+import { ConnectNodeBox } from './connect-node-box'
 import type { CoreSimple } from '@/service/api'
 import { CertificateFingerprintButton } from '@/components/common/certificate-fingerprint-button'
 
@@ -394,8 +395,18 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
           <DialogDescription className="sr-only">{t('nodeModal.description', { defaultValue: 'Configure node settings and connection details.' })}</DialogDescription>
         </DialogHeader>
 
-        {/* Status Check Results - Positioned at the top of the modal */}
         <div className="flex flex-col gap-4">
+          {!editingNode && (
+            <ConnectNodeBox
+              name={form.watch('name') ?? ''}
+              coreConfigId={form.watch('core_config_id') ?? 0}
+              onConnected={() => {
+                onSuccess?.()
+                onOpenChange(false)
+                form.reset()
+              }}
+            />
+          )}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div

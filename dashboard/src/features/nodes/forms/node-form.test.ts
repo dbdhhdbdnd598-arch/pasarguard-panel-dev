@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { inferNodeVerification, nodeFormDefaultValues, nodeFormSchema, nodeVerificationPayload } from './node-form'
+import { inferNodeVerification, nodeFormDefaultValues, nodeFormSchema, nodeVerificationPayload, previewConnection } from './node-form'
 
 const pin = 'ab'.repeat(32)
 
@@ -27,5 +27,27 @@ describe('node TLS verification', () => {
     expect(nodeFormSchema.safeParse({ ...values, verification: 'fingerprint', certificate_sha256: 'bad' }).success).toBe(false)
     expect(nodeFormSchema.safeParse({ ...values, verification: 'fingerprint', certificate_sha256: pin }).success).toBe(true)
     expect(nodeFormSchema.safeParse({ ...values, verification: 'pem', server_ca: 'pem' }).success).toBe(true)
+  })
+})
+
+describe('node connection string preview', () => {
+  it('shows the endpoint and fingerprint, never the API key', async () => {
+    // the connection strings published with PasarGuard's own tests for this format
+    const { default: fixtures } = (await import('../../../../../tests/node-connections.json')) as [string, string, number, string][]
+    for (const [address, protocol, maintenance, value] of fixtures) {
+      expect(previewConnection(String(value))).toEqual({
+        address: String(address),
+        protocol: String(protocol),
+        port: 62050,
+        maintenance: Number(maintenance),
+        fingerprint: '101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f',
+      })
+    }
+  })
+
+  it('returns undefined for anything that is not a connection string', () => {
+    for (const bad of ['', 'not a string', 'pasarguard://bad', 'pasarguard://' + 'A'.repeat(100), 'http://203.0.113.10:62050']) {
+      expect(previewConnection(bad)).toBeUndefined()
+    }
   })
 })

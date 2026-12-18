@@ -2531,7 +2531,14 @@
     "updating": "Updating...",
     "updateAvailable": "Update Available",
     "prerelease": "Pre-release",
-    "loadingReleases": "Loading releases..."
+    "loadingReleases": "Loading releases...",
+    "connectTitle": "Add from a connection string",
+    "connectHelp": "Paste the line the node installer printed. The address, ports, certificate fingerprint and API key are taken from it.",
+    "connectPlaceholder": "pasarguard://…",
+    "connectButton": "Add node",
+    "connectInvalid": "This is not a PasarGuard node connection string.",
+    "connectNeedNameCore": "Choose a name and a core configuration for the node first.",
+    "connectWillAdd": "Adds {{address}}:{{port}} ({{protocol}})"
   },
   "theme": {
     "title": "Theme",
@@ -2876,7 +2883,11 @@
       "webSecretModePlain": "Plain",
       "adTagTemplateHint": "Use a 32-character tag or a custom variable such as {AD_TAG}. Each admin’s value must resolve to a 32-character hexadecimal tag. A user’s tag takes priority.",
       "adTagTemplateInvalid": "Enter 32 hexadecimal characters or an uppercase custom variable such as {AD_TAG}.",
-      "settingsGroups": { "connection": "Connection", "traffic": "Traffic and identity", "limits": "User limits" },
+      "settingsGroups": {
+        "connection": "Connection",
+        "traffic": "Traffic and identity",
+        "limits": "User limits"
+      },
       "advancedHint": "JSON changes update the form when the configuration is valid.",
       "diffInvalid": "Fix the JSON to compare configurations.",
       "diffNew": "Compare with starting configuration",
@@ -2888,7 +2899,12 @@
       "disableWebDescription": "This removes the WEB configuration and listeners from this draft. Turning WEB back on will use new defaults.",
       "disableWebConfirm": "Remove WEB settings",
       "invalidJsonReadOnly": "The JSON is invalid. Fix it in Advanced to edit the form.",
-      "sniActions": { "drop": "Drop", "mask": "Mask", "accept": "Accept", "reject_handshake": "Reject handshake" },
+      "sniActions": {
+        "drop": "Drop",
+        "mask": "Mask",
+        "accept": "Accept",
+        "reject_handshake": "Reject handshake"
+      },
       "config": "Config (JSON)",
       "invalidJson": "The config is not valid JSON.",
       "issue": {

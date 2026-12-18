@@ -2472,7 +2472,14 @@
     "updating": "更新中...",
     "updateAvailable": "有更新可用",
     "prerelease": "预发布版本",
-    "loadingReleases": "正在加载版本..."
+    "loadingReleases": "正在加载版本...",
+    "connectTitle": "通过连接字符串添加",
+    "connectHelp": "粘贴节点安装程序输出的那一行。地址、端口、证书指纹和 API 密钥将从中读取。",
+    "connectPlaceholder": "pasarguard://…",
+    "connectButton": "添加节点",
+    "connectInvalid": "这不是 PasarGuard 节点连接字符串。",
+    "connectNeedNameCore": "请先为节点选择名称和核心配置。",
+    "connectWillAdd": "将添加 {{address}}:{{port}}（{{protocol}}）"
   },
   "theme": {
     "title": "主题",
@@ -2814,7 +2821,11 @@
       "webSecretModePlain": "普通",
       "adTagTemplateHint": "输入 32 位标签或自定义变量，例如 {AD_TAG}。每位管理员的值必须解析为 32 位十六进制标签。用户标签优先。",
       "adTagTemplateInvalid": "请输入 32 位十六进制字符或大写自定义变量，例如 {AD_TAG}。",
-      "settingsGroups": { "connection": "连接", "traffic": "流量与身份", "limits": "用户限制" },
+      "settingsGroups": {
+        "connection": "连接",
+        "traffic": "流量与身份",
+        "limits": "用户限制"
+      },
       "advancedHint": "配置有效时，JSON 更改会更新表单。",
       "diffInvalid": "请先修复 JSON，然后比较配置。",
       "diffNew": "与初始配置比较",
@@ -2828,7 +2839,12 @@
       "disableWebDescription": "这会从草稿中移除 WEB 配置和监听器。重新启用时将使用新的默认设置。",
       "disableWebConfirm": "移除 WEB 设置",
       "invalidJsonReadOnly": "JSON 无效。请在高级设置中修复后再编辑表单。",
-      "sniActions": { "drop": "丢弃", "mask": "伪装", "accept": "接受", "reject_handshake": "拒绝握手" },
+      "sniActions": {
+        "drop": "丢弃",
+        "mask": "伪装",
+        "accept": "接受",
+        "reject_handshake": "拒绝握手"
+      },
       "config": "配置（JSON）",
       "invalidJson": "配置不是有效的 JSON。",
       "issue": {

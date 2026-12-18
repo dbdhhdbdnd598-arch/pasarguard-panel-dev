@@ -42,6 +42,37 @@ export const nodeFormSchema = z
 
 export type NodeFormValues = z.input<typeof nodeFormSchema>
 
+export type ConnectionPreview = { address: string; port: number; maintenance: number; protocol: 'grpc' | 'rest'; fingerprint: string }
+
+// Show what a pasarguard:// connection string carries before it is imported: the endpoint and the certificate
+// fingerprint. The API key inside it stays hidden; the panel validates the whole string on import.
+// Layout: flags(1) | host | service port(2) | maintenance port(2) | API key(16) | certificate sha256(32)
+export const previewConnection = (value: string): ConnectionPreview | undefined => {
+  const match = /^pasarguard:\/\/([a-zA-Z0-9_-]{76,408})$/.exec(value.trim())
+  if (!match) return
+  try {
+    const raw = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'))
+    const bytes = Uint8Array.from(raw, c => c.charCodeAt(0))
+    const view = new DataView(bytes.buffer)
+    const flags = bytes[0]
+    const host = bytes.slice(1, -52)
+    let address: string
+    if ((flags & 3) === 0 && host.length === 4) address = host.join('.')
+    else if ((flags & 3) === 1 && host.length === 16) {
+      const blocks = Array.from({ length: 8 }, (_, i) => view.getUint16(1 + i * 2).toString(16))
+      address = new URL('https://[' + blocks.join(':') + ']').hostname.slice(1, -1)
+    } else if ((flags & 3) === 2 && /^[a-zA-Z0-9.-]+$/.test(raw.slice(1, -52))) address = raw.slice(1, -52).toLowerCase()
+    else return
+    const port = view.getUint16(bytes.length - 52)
+    const maintenance = view.getUint16(bytes.length - 50)
+    if (flags >> 4 || Boolean(flags & 8) !== (maintenance === 0) || !port || port === maintenance) return
+    const fingerprint = Array.from(bytes.slice(-32), b => b.toString(16).padStart(2, '0')).join('')
+    return { address, port, maintenance, protocol: flags & 4 ? 'rest' : 'grpc', fingerprint }
+  } catch {
+    return
+  }
+}
+
 export const nodeFormDefaultValues: Partial<NodeFormValues> = {
   name: '',
   address: '',

@@ -2307,7 +2307,14 @@
     "updating": "در حال به‌روزرسانی...",
     "updateAvailable": "به‌روزرسانی موجود است",
     "prerelease": "نسخه پیش‌انتشار",
-    "loadingReleases": "در حال بارگذاری نسخه‌ها..."
+    "loadingReleases": "در حال بارگذاری نسخه‌ها...",
+    "connectTitle": "افزودن با رشتهٔ اتصال",
+    "connectHelp": "خطی را که نصب‌کنندهٔ نود چاپ کرده این‌جا بچسبانید. آدرس، پورت‌ها، اثر انگشت گواهی و کلید API از آن خوانده می‌شود.",
+    "connectPlaceholder": "pasarguard://…",
+    "connectButton": "افزودن نود",
+    "connectInvalid": "این یک رشتهٔ اتصال نود پاسارگارد نیست.",
+    "connectNeedNameCore": "اول یک نام و یک پیکربندی هسته برای نود انتخاب کنید.",
+    "connectWillAdd": "{{address}}:{{port}} ({{protocol}}) اضافه می‌شود"
   },
   "nodes": {
     "title": "گره‌ها",
@@ -2771,7 +2778,11 @@
       "webSecretModePlain": "ساده",
       "adTagTemplateHint": "یک تگ ۳۲ کاراکتری یا متغیری مانند {AD_TAG} وارد کنید. مقدار هر ادمین باید به یک تگ هگزادسیمال ۳۲ کاراکتری تبدیل شود. تگ کاربر اولویت دارد.",
       "adTagTemplateInvalid": "۳۲ کاراکتر هگزادسیمال یا متغیری با حروف بزرگ مانند {AD_TAG} وارد کنید.",
-      "settingsGroups": { "connection": "اتصال", "traffic": "ترافیک و هویت", "limits": "محدودیت‌های کاربران" },
+      "settingsGroups": {
+        "connection": "اتصال",
+        "traffic": "ترافیک و هویت",
+        "limits": "محدودیت‌های کاربران"
+      },
       "advancedHint": "وقتی پیکربندی معتبر باشد، تغییرات JSON فرم را به‌روزرسانی می‌کنند.",
       "diffInvalid": "برای مقایسه پیکربندی‌ها، JSON را اصلاح کنید.",
       "diffNew": "مقایسه با پیکربندی اولیه",
@@ -2785,7 +2796,12 @@
       "disableWebDescription": "پیکربندی و شنونده‌های WEB از این پیش‌نویس حذف می‌شوند. با روشن کردن دوباره، مقادیر پیش‌فرض جدید استفاده می‌شوند.",
       "disableWebConfirm": "حذف تنظیمات WEB",
       "invalidJsonReadOnly": "JSON نامعتبر است. برای ویرایش فرم آن را در بخش پیشرفته اصلاح کنید.",
-      "sniActions": { "drop": "حذف", "mask": "استتار", "accept": "پذیرش", "reject_handshake": "رد دست‌دهی" },
+      "sniActions": {
+        "drop": "حذف",
+        "mask": "استتار",
+        "accept": "پذیرش",
+        "reject_handshake": "رد دست‌دهی"
+      },
       "config": "پیکربندی (JSON)",
       "invalidJson": "پیکربندی یک JSON معتبر نیست.",
       "issue": {
@@ -2904,7 +2920,7 @@
       "addPreset": "افزودن فایل‌های منطقه‌ای",
       "url": "نشانی دریافت",
       "file": "فایل مقصد",
-      "removeAsset": "حذف فایل {{number}}"    
+      "removeAsset": "حذف فایل {{number}}"
     },
     "api": {
       "title": "سرویس‌های API",
