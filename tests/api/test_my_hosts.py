@@ -329,8 +329,21 @@ def test_group_scoped_operator_only_sees_and_saves_allowed_group_hosts(access_to
         _, allowed_host_id = _create_host(access_token, allowed_inbound, priority=5)
         _, other_host_id = _create_host(access_token, other_inbound, priority=6)
 
+        all_hosts = client.get("/api/hosts", headers=owner_headers).json()
+        allowed_host_ids = {
+            host["id"] for host in all_hosts if not host["is_disabled"] and host["inbound_tag"] == allowed_inbound
+        }
+        disallowed_host_ids = {
+            host["id"] for host in all_hosts if not host["is_disabled"] and host["inbound_tag"] == other_inbound
+        } - allowed_host_ids
+        assert allowed_host_id in allowed_host_ids
+        assert other_host_id in disallowed_host_ids
+
         rows = client.get("/api/hosts/preferences", headers=operator_headers).json()
-        assert [row["id"] for row in rows] == [allowed_host_id]
+        returned_ids = [row["id"] for row in rows]
+        assert allowed_host_id in returned_ids
+        assert set(returned_ids) == allowed_host_ids
+        assert set(returned_ids).isdisjoint(disallowed_host_ids)
 
         # Role restricted to zero allowed groups must see no hosts, not all hosts.
         empty_rows = client.get("/api/hosts/preferences", headers=empty_operator_headers).json()
@@ -342,8 +355,9 @@ def test_group_scoped_operator_only_sees_and_saves_allowed_group_hosts(access_to
             json=_body(rows, {allowed_host_id: "Scoped Rename"}),
         )
         assert saved.status_code == status.HTTP_200_OK, saved.text
-        assert [row["id"] for row in saved.json()] == [allowed_host_id]
-        assert saved.json()[0]["remark"] == "Scoped Rename"
+        saved_rows = saved.json()
+        assert {row["id"] for row in saved_rows} == allowed_host_ids
+        assert next(row for row in saved_rows if row["id"] == allowed_host_id)["remark"] == "Scoped Rename"
     finally:
         if other_host_id is not None:
             client.delete(f"/api/host/{other_host_id}", headers=owner_headers)
