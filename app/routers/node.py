@@ -15,6 +15,7 @@ from app.models.node import (
     BulkNodesActionResponse,
     BulkNodeSelection,
     NodeClearUsageQuery,
+    NodeConnect,
     NodeCoreUpdate,
     NodeCreate,
     NodeGeoFilesUpdate,
@@ -250,6 +251,21 @@ async def create_node(
 ):
     """Create a new node to the database."""
     return await node_operator.create_node(db, new_node, admin)
+
+
+@router.post(
+    "/connect",
+    response_model=NodeResponse,
+    responses={409: responses._409},
+    status_code=status.HTTP_201_CREATED,
+)
+async def connect_node(
+    payload: NodeConnect,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("nodes", "create")),
+):
+    """Register a node from the connection string its installer printed."""
+    return await node_operator.create_node(db, payload.to_node_create(), admin)
 
 
 @router.get("/{node_id}", response_model=NodeResponse)

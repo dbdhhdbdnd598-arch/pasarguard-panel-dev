@@ -1,10 +1,12 @@
+import base64
 import re
+import struct
 from enum import Enum
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from uuid import UUID
 
 from cryptography.x509 import load_pem_x509_certificate
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, computed_field, field_validator, model_validator
 
 from app.db.models import DataLimitResetStrategy, NodeConnectionType, NodeStatus
 from app.models.stats import Period
@@ -180,6 +182,78 @@ class NodeCreate(Node):
     @classmethod
     def validate_proxy_url(cls, v):
         return ProxyValidator.validate_proxy_url(v)
+
+
+# pasarguard://<base64url payload>, printed by the node installer and by `pg-node connection-string`.
+# Layout: flags(1) | host(4, 16 or a DNS name) | port(2) | api_port(2) | api_key(16) | certificate sha256(32)
+_CONNECTION_STRING = re.compile(r"pasarguard://([a-zA-Z0-9_-]{76,408})")
+
+
+def decode_connection_string(value: str) -> dict:
+    """Read a node connection string into the fields it carries; the name and core are chosen in the panel."""
+    match = _CONNECTION_STRING.fullmatch(value.strip())
+    if not match:
+        raise ValueError("Not a PasarGuard node connection string")
+    encoded = match[1]
+    raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    if base64.urlsafe_b64encode(raw).decode().rstrip("=") != encoded:
+        raise ValueError("Noncanonical encoding")
+    flags = raw[0]
+    host = raw[1:-52]
+    port, api_port = struct.unpack("!HH", raw[-52:-48])
+    if flags >> 4 or bool(flags & 8) != (api_port == 0):
+        raise ValueError("Unsupported layout")
+    if not 1 <= port <= 65535 or port == api_port:
+        raise ValueError("Invalid port in the connection string")
+    match flags & 3:
+        case 0:
+            address = str(IPv4Address(host))
+        case 1:
+            address = str(IPv6Address(host))
+        case 2:
+            address = host.decode("ascii")
+            if ":" in address or re.fullmatch(r"[0-9.]+", address):
+                raise ValueError("Expected a DNS name")
+        case _:
+            raise ValueError("Unknown address type")
+    return {
+        "address": address,
+        "connection_type": NodeConnectionType.rest if flags & 4 else NodeConnectionType.grpc,
+        "port": port,
+        "api_port": api_port,
+        "api_key": str(UUID(bytes=raw[-48:-32])),
+        "certificate_sha256": raw[-32:].hex(),
+    }
+
+
+class NodeConnect(BaseModel):
+    """A node described by the connection string its installer prints."""
+
+    connection_string: SecretStr = Field(max_length=512)
+    name: str = Field(min_length=1, max_length=256)
+    core_config_id: int
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Name cannot be blank")
+        return stripped
+
+    @field_validator("connection_string")
+    @classmethod
+    def validate_connection_string(cls, value: SecretStr) -> SecretStr:
+        decode_connection_string(value.get_secret_value())
+        return value
+
+    def to_node_create(self) -> NodeCreate:
+        return NodeCreate(
+            **decode_connection_string(self.connection_string.get_secret_value()),
+            name=self.name,
+            keep_alive=60,
+            core_config_id=self.core_config_id,
+        )
 
 
 class NodeModify(NodeCreate):
