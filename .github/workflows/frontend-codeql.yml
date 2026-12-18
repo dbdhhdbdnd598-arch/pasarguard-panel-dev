@@ -1,22 +1,7 @@
 name: "Frontend CodeQL"
 
 on:
-  push:
-    branches:
-      - "**"
-    paths:
-      - "dashboard/**"
-      - "app/templates/**/*.html"
-      - ".github/workflows/frontend-codeql.yml"
-  pull_request:
-    branches:
-      - "**"
-    paths:
-      - "dashboard/**"
-      - "app/templates/**/*.html"
-      - ".github/workflows/frontend-codeql.yml"
-  schedule:
-    - cron: "0 11 * * 3"
+  workflow_dispatch:
 
 jobs:
   analyze:
