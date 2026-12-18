@@ -479,6 +479,27 @@ export interface AdminDetails {
   readonly is_limited: boolean;
 }
 
+/**
+ * Host view as personalized for an admin's subscribers.
+ */
+export interface HostPreference {
+  id: number;
+  remark: string;
+  default_remark: string;
+  priority: number;
+  default_priority: number;
+  is_customized?: boolean;
+  enabled?: boolean;
+}
+
+/**
+ * Personalized host entries for an admin, visible to the owner.
+ */
+export interface AdminHostPreferences {
+  username: string;
+  hosts: HostPreference[];
+}
+
 export type AdminModifyStatus = typeof AdminModifyStatus[keyof typeof AdminModifyStatus] | null;
 
 
@@ -1800,6 +1821,18 @@ export interface HostNotificationEnable {
   modify_hosts?: boolean;
 }
 
+export interface HostPreferenceUpdate {
+  id: number;
+  remark?: string | null;
+  priority?: number | null;
+  enabled?: boolean;
+}
+
+export interface HostPriorityUpdate {
+  id: number;
+  priority: number;
+}
+
 export interface HysteriaSettings {
   /** @minLength 1 */
   auth?: string;
@@ -1843,6 +1876,20 @@ export interface NextPlanModel {
   data_limit?: number | null;
   expire?: number | null;
   add_remaining_traffic?: boolean;
+}
+
+/**
+ * A node described by the connection string its installer prints.
+ */
+export interface NodeConnect {
+  /** @maxLength 512 */
+  connection_string: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  name: string;
+  core_config_id: number;
 }
 
 export type NodeConnectionType = typeof NodeConnectionType[keyof typeof NodeConnectionType];
@@ -2425,6 +2472,43 @@ export interface SettingsSchema {
   hwid?: HWIDSettings | null;
   general?: General | null;
   cleanup?: CleanupSettings | null;
+}
+
+export type SubPageInfoDescription = {[key: string]: string};
+
+export type SubPageInfoLoads = {[key: string]: string};
+
+export interface SubPageInfo {
+  key: string;
+  kind: string;
+  name: string;
+  installed: boolean;
+  author?: string | null;
+  homepage?: string | null;
+  license?: string | null;
+  version?: string | null;
+  description?: SubPageInfoDescription;
+  loads?: SubPageInfoLoads;
+  template?: string | null;
+  admins?: number | null;
+}
+
+export interface SubPageSelection {
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  key: string;
+}
+
+export interface SubPagesResponse {
+  can_manage: boolean;
+  install_blocker?: string | null;
+  selected: string;
+  selected_template?: string | null;
+  selected_missing?: boolean;
+  preview_base: string;
+  pages: SubPageInfo[];
 }
 
 export interface SubscriptionUserResponse {
@@ -11739,6 +11823,498 @@ export const useBulkEnableHosts = <TError = ErrorType<HTTPException | Unauthoriz
       return useMutation(getBulkEnableHostsMutationOptions(options), queryClient);
     }
 
+export const getUpdateHostPrioritiesUrl = () => {
+
+
+
+
+  return `/api/hosts/priorities`
+}
+
+/**
+ * Update host priorities without rewriting host settings.
+ * @summary Update Host Priorities
+ */
+export const updateHostPriorities = async (hostPriorityUpdate: HostPriorityUpdate[], options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getUpdateHostPrioritiesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostPriorityUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateHostPrioritiesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext> => {
+
+const mutationKey = ['updateHostPriorities'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateHostPriorities>>, {data: BodyType<HostPriorityUpdate[]>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateHostPriorities(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateHostPrioritiesMutationResult = NonNullable<Awaited<ReturnType<typeof updateHostPriorities>>>
+    export type UpdateHostPrioritiesMutationBody = BodyType<HostPriorityUpdate[]>
+    export type UpdateHostPrioritiesMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Update Host Priorities
+ */
+export const useUpdateHostPriorities = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateHostPriorities>>,
+        TError,
+        {data: BodyType<HostPriorityUpdate[]>},
+        TContext
+      > => {
+      return useMutation(getUpdateHostPrioritiesMutationOptions(options), queryClient);
+    }
+
+export const getGetHostPreferencesUrl = () => {
+
+
+
+
+  return `/api/hosts/preferences`
+}
+
+/**
+ * Return hosts as seen by this admin's subscribers, in effective order.
+ * @summary Get Host Preferences
+ */
+export const getHostPreferences = async ( options?: RequestInit): Promise<HostPreference[]> => {
+
+  return orvalFetcher<HostPreference[]>(getGetHostPreferencesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetHostPreferencesQueryKey = () => {
+    return [
+    `/api/hosts/preferences`
+    ] as const;
+    }
+
+
+export const getGetHostPreferencesQueryOptions = <TData = Awaited<ReturnType<typeof getHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHostPreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetHostPreferencesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getHostPreferences>>> = ({ signal }) => getHostPreferences({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getHostPreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetHostPreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof getHostPreferences>>>
+export type GetHostPreferencesQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useGetHostPreferences<TData = Awaited<ReturnType<typeof getHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHostPreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getHostPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getHostPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetHostPreferences<TData = Awaited<ReturnType<typeof getHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHostPreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getHostPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getHostPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetHostPreferences<TData = Awaited<ReturnType<typeof getHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHostPreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Host Preferences
+ */
+
+export function useGetHostPreferences<TData = Awaited<ReturnType<typeof getHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHostPreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetHostPreferencesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveHostPreferencesUrl = () => {
+
+
+
+
+  return `/api/hosts/preferences`
+}
+
+/**
+ * Save this admin's private host remarks, order, and visibility.
+ * @summary Save Host Preferences
+ */
+export const saveHostPreferences = async (hostPreferenceUpdate: HostPreferenceUpdate[], options?: RequestInit): Promise<HostPreference[]> => {
+
+  return orvalFetcher<HostPreference[]>(getSaveHostPreferencesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostPreferenceUpdate)
+  }
+);}
+
+
+
+
+
+export const getSaveHostPreferencesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveHostPreferences>>, TError,{data: BodyType<HostPreferenceUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveHostPreferences>>, TError,{data: BodyType<HostPreferenceUpdate[]>}, TContext> => {
+
+const mutationKey = ['saveHostPreferences'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveHostPreferences>>, {data: BodyType<HostPreferenceUpdate[]>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  saveHostPreferences(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveHostPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof saveHostPreferences>>>
+    export type SaveHostPreferencesMutationBody = BodyType<HostPreferenceUpdate[]>
+    export type SaveHostPreferencesMutationError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>
+
+    /**
+ * @summary Save Host Preferences
+ */
+export const useSaveHostPreferences = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveHostPreferences>>, TError,{data: BodyType<HostPreferenceUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveHostPreferences>>,
+        TError,
+        {data: BodyType<HostPreferenceUpdate[]>},
+        TContext
+      > => {
+      return useMutation(getSaveHostPreferencesMutationOptions(options), queryClient);
+    }
+
+export const getResetHostPreferencesUrl = () => {
+
+
+
+
+  return `/api/hosts/preferences`
+}
+
+/**
+ * Reset all host preferences for the current admin.
+ * @summary Reset Host Preferences
+ */
+export const resetHostPreferences = async ( options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getResetHostPreferencesUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getResetHostPreferencesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetHostPreferences>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof resetHostPreferences>>, TError,void, TContext> => {
+
+const mutationKey = ['resetHostPreferences'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetHostPreferences>>, void> = () => {
+
+
+          return  resetHostPreferences(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResetHostPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof resetHostPreferences>>>
+
+    export type ResetHostPreferencesMutationError = ErrorType<Unauthorized | Forbidden>
+
+    /**
+ * @summary Reset Host Preferences
+ */
+export const useResetHostPreferences = <TError = ErrorType<Unauthorized | Forbidden>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetHostPreferences>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resetHostPreferences>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getResetHostPreferencesMutationOptions(options), queryClient);
+    }
+
+export const getGetAdminHostPreferencesUrl = (username: string,) => {
+
+
+
+
+  return `/api/admin/by-username/${username}/host-preferences`
+}
+
+/**
+ * Owner view of the hosts an admin has renamed, hidden, or reordered.
+ * @summary Get Admin Host Preferences
+ */
+export const getAdminHostPreferences = async (username: string, options?: RequestInit): Promise<AdminHostPreferences> => {
+
+  return orvalFetcher<AdminHostPreferences>(getGetAdminHostPreferencesUrl(username),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminHostPreferencesQueryKey = (username: string,) => {
+    return [
+    `/api/admin/by-username/${username}/host-preferences`
+    ] as const;
+    }
+
+
+export const getGetAdminHostPreferencesQueryOptions = <TData = Awaited<ReturnType<typeof getAdminHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminHostPreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminHostPreferencesQueryKey(username);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminHostPreferences>>> = ({ signal }) => getAdminHostPreferences(username, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: username !== null && username !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminHostPreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAdminHostPreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminHostPreferences>>>
+export type GetAdminHostPreferencesQueryError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>
+
+
+export function useGetAdminHostPreferences<TData = Awaited<ReturnType<typeof getAdminHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
+ username: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminHostPreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminHostPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminHostPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAdminHostPreferences<TData = Awaited<ReturnType<typeof getAdminHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
+ username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminHostPreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminHostPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminHostPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAdminHostPreferences<TData = Awaited<ReturnType<typeof getAdminHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
+ username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminHostPreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Admin Host Preferences
+ */
+
+export function useGetAdminHostPreferences<TData = Awaited<ReturnType<typeof getAdminHostPreferences>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
+ username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminHostPreferences>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAdminHostPreferencesQueryOptions(username,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getResetAdminHostPreferencesUrl = (username: string,) => {
+
+
+
+
+  return `/api/admin/by-username/${username}/host-preferences`
+}
+
+/**
+ * Owner reset of an admin's host preferences.
+ * @summary Reset Admin Host Preferences
+ */
+export const resetAdminHostPreferences = async (username: string, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getResetAdminHostPreferencesUrl(username),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getResetAdminHostPreferencesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAdminHostPreferences>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof resetAdminHostPreferences>>, TError,{username: string}, TContext> => {
+
+const mutationKey = ['resetAdminHostPreferences'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetAdminHostPreferences>>, {username: string}> = (props) => {
+          const {username} = props ?? {};
+
+          return  resetAdminHostPreferences(username,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResetAdminHostPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof resetAdminHostPreferences>>>
+
+    export type ResetAdminHostPreferencesMutationError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>
+
+    /**
+ * @summary Reset Admin Host Preferences
+ */
+export const useResetAdminHostPreferences = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAdminHostPreferences>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resetAdminHostPreferences>>,
+        TError,
+        {username: string},
+        TContext
+      > => {
+      return useMutation(getResetAdminHostPreferencesMutationOptions(options), queryClient);
+    }
+
 export const getGetNodeSettingsUrl = () => {
 
 
@@ -12631,6 +13207,78 @@ export const useCreateNode = <TError = ErrorType<Unauthorized | Forbidden | Conf
         TContext
       > => {
       return useMutation(getCreateNodeMutationOptions(options), queryClient);
+    }
+
+export const getConnectNodeUrl = () => {
+
+
+
+
+  return `/api/node/connect`
+}
+
+/**
+ * Register a node from the connection string its installer printed.
+ * @summary Connect Node
+ */
+export const connectNode = async (nodeConnect: NodeConnect, options?: RequestInit): Promise<NodeResponse> => {
+
+  return orvalFetcher<NodeResponse>(getConnectNodeUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nodeConnect)
+  }
+);}
+
+
+
+
+
+export const getConnectNodeMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectNode>>, TError,{data: BodyType<NodeConnect>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof connectNode>>, TError,{data: BodyType<NodeConnect>}, TContext> => {
+
+const mutationKey = ['connectNode'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof connectNode>>, {data: BodyType<NodeConnect>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  connectNode(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConnectNodeMutationResult = NonNullable<Awaited<ReturnType<typeof connectNode>>>
+    export type ConnectNodeMutationBody = BodyType<NodeConnect>
+    export type ConnectNodeMutationError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>
+
+    /**
+ * @summary Connect Node
+ */
+export const useConnectNode = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectNode>>, TError,{data: BodyType<NodeConnect>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof connectNode>>,
+        TError,
+        {data: BodyType<NodeConnect>},
+        TContext
+      > => {
+      return useMutation(getConnectNodeMutationOptions(options), queryClient);
     }
 
 export const getGetNodeUrl = (nodeId: number,) => {
@@ -20282,6 +20930,324 @@ export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typ
 
 
 
+
+export const getGetSubPagesUrl = () => {
+
+
+
+
+  return `/api/sub-pages`
+}
+
+/**
+ * List subscription pages available to this admin along with their active selection.
+ * @summary Get Sub Pages
+ */
+export const getSubPages = async ( options?: RequestInit): Promise<SubPagesResponse> => {
+
+  return orvalFetcher<SubPagesResponse>(getGetSubPagesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSubPagesQueryKey = () => {
+    return [
+    `/api/sub-pages`
+    ] as const;
+    }
+
+
+export const getGetSubPagesQueryOptions = <TData = Awaited<ReturnType<typeof getSubPages>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubPages>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSubPagesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubPages>>> = ({ signal }) => getSubPages({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubPages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSubPagesQueryResult = NonNullable<Awaited<ReturnType<typeof getSubPages>>>
+export type GetSubPagesQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useGetSubPages<TData = Awaited<ReturnType<typeof getSubPages>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubPages>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSubPages>>,
+          TError,
+          Awaited<ReturnType<typeof getSubPages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSubPages<TData = Awaited<ReturnType<typeof getSubPages>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubPages>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSubPages>>,
+          TError,
+          Awaited<ReturnType<typeof getSubPages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSubPages<TData = Awaited<ReturnType<typeof getSubPages>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubPages>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Sub Pages
+ */
+
+export function useGetSubPages<TData = Awaited<ReturnType<typeof getSubPages>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubPages>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSubPagesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSelectSubPageUrl = () => {
+
+
+
+
+  return `/api/sub-pages/selection`
+}
+
+/**
+ * Set the subscription page used by this admin's subscribers.
+ * @summary Select Sub Page
+ */
+export const selectSubPage = async (subPageSelection: SubPageSelection, options?: RequestInit): Promise<SubPagesResponse> => {
+
+  return orvalFetcher<SubPagesResponse>(getSelectSubPageUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(subPageSelection)
+  }
+);}
+
+
+
+
+
+export const getSelectSubPageMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof selectSubPage>>, TError,{data: BodyType<SubPageSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof selectSubPage>>, TError,{data: BodyType<SubPageSelection>}, TContext> => {
+
+const mutationKey = ['selectSubPage'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof selectSubPage>>, {data: BodyType<SubPageSelection>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  selectSubPage(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SelectSubPageMutationResult = NonNullable<Awaited<ReturnType<typeof selectSubPage>>>
+    export type SelectSubPageMutationBody = BodyType<SubPageSelection>
+    export type SelectSubPageMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Select Sub Page
+ */
+export const useSelectSubPage = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof selectSubPage>>, TError,{data: BodyType<SubPageSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof selectSubPage>>,
+        TError,
+        {data: BodyType<SubPageSelection>},
+        TContext
+      > => {
+      return useMutation(getSelectSubPageMutationOptions(options), queryClient);
+    }
+
+export const getInstallSubPageUrl = (key: string,) => {
+
+
+
+
+  return `/api/sub-pages/${key}/install`
+}
+
+/**
+ * Owner: download and verify a pinned catalog page into CUSTOM_TEMPLATES_DIRECTORY.
+ * @summary Install Sub Page
+ */
+export const installSubPage = async (key: string, options?: RequestInit): Promise<SubPagesResponse> => {
+
+  return orvalFetcher<SubPagesResponse>(getInstallSubPageUrl(key),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getInstallSubPageMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installSubPage>>, TError,{key: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof installSubPage>>, TError,{key: string}, TContext> => {
+
+const mutationKey = ['installSubPage'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof installSubPage>>, {key: string}> = (props) => {
+          const {key} = props ?? {};
+
+          return  installSubPage(key,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type InstallSubPageMutationResult = NonNullable<Awaited<ReturnType<typeof installSubPage>>>
+
+    export type InstallSubPageMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Install Sub Page
+ */
+export const useInstallSubPage = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installSubPage>>, TError,{key: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof installSubPage>>,
+        TError,
+        {key: string},
+        TContext
+      > => {
+      return useMutation(getInstallSubPageMutationOptions(options), queryClient);
+    }
+
+export const getRemoveSubPageUrl = (key: string,) => {
+
+
+
+
+  return `/api/sub-pages/${key}`
+}
+
+/**
+ * Owner: remove an installed catalog page and reset admins using it to the default page.
+ * @summary Remove Sub Page
+ */
+export const removeSubPage = async (key: string, options?: RequestInit): Promise<SubPagesResponse> => {
+
+  return orvalFetcher<SubPagesResponse>(getRemoveSubPageUrl(key),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveSubPageMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSubPage>>, TError,{key: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeSubPage>>, TError,{key: string}, TContext> => {
+
+const mutationKey = ['removeSubPage'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeSubPage>>, {key: string}> = (props) => {
+          const {key} = props ?? {};
+
+          return  removeSubPage(key,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveSubPageMutationResult = NonNullable<Awaited<ReturnType<typeof removeSubPage>>>
+
+    export type RemoveSubPageMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Remove Sub Page
+ */
+export const useRemoveSubPage = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSubPage>>, TError,{key: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeSubPage>>,
+        TError,
+        {key: string},
+        TContext
+      > => {
+      return useMutation(getRemoveSubPageMutationOptions(options), queryClient);
+    }
 
 export const getCreateUserTemplateUrl = () => {
 
