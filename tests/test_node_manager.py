@@ -1,4 +1,7 @@
+import asyncio
+
 import pytest
+from PasarGuardNodeBridge import Health
 
 from app.db.models import Node
 from app.node import NodeManager
@@ -219,3 +222,35 @@ async def test_update_node_construction_failure_releases_lock_and_preserves_erro
 
     assert lock_held_during_shutdown is False
 
+
+class _HealthNode:
+    def __init__(self, health):
+        self._health = health
+
+    async def get_health(self):
+        if isinstance(self._health, asyncio.Event):
+            await self._health.wait()
+            return Health.HEALTHY
+        return self._health
+
+
+@pytest.mark.asyncio
+async def test_healthy_nodes_are_listed_without_waiting_for_one_node():
+    """One node's health state is slow to read: the others are still listed, and the manager is not locked."""
+    manager = NodeManager()
+    stuck = asyncio.Event()
+    manager._nodes = {1: _HealthNode(Health.HEALTHY), 2: _HealthNode(stuck), 3: _HealthNode(Health.BROKEN)}
+
+    try:
+        healthy = await asyncio.wait_for(manager.get_healthy_nodes(), timeout=2)
+
+        assert [node_id for node_id, _ in healthy] == [1]
+
+        # A writer (a reconnect, a removal) must not queue behind the slow reader.
+        async def write_and_release():
+            async with manager._lock.writer_lock:
+                pass
+
+        await asyncio.wait_for(write_and_release(), timeout=2)
+    finally:
+        stuck.set()

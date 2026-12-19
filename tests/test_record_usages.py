@@ -1417,10 +1417,14 @@ def _reset_usage_job_state():
     record_usages._usage_coefficient_cache.clear()
     record_usages._user_usage_running = False
     record_usages._node_usage_running = False
+    record_usages._user_usage_collections.clear()
+    record_usages._ready_user_usage.clear()
     yield
     record_usages._usage_coefficient_cache.clear()
     record_usages._user_usage_running = False
     record_usages._node_usage_running = False
+    record_usages._user_usage_collections.clear()
+    record_usages._ready_user_usage.clear()
 
 
 @pytest.mark.asyncio
@@ -1785,3 +1789,179 @@ def test_history_rows_are_sorted_node_major_for_fk_lock_order(monkeypatch: pytes
         (19, 5),
         (45, 329),
     ]
+
+
+class _StatsNode:
+    """A node whose ``get_stats`` reports a fixed delta per call, once its gate opens."""
+
+    def __init__(self, node_id: int, uid: int, value: int, gate: asyncio.Event | None = None):
+        self.node_id = node_id
+        self.uid = uid
+        self.value = value
+        self.gate = gate
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.calls = 0
+
+    async def get_extra(self) -> dict[str, Any]:
+        return {"usage_coefficient": 1}
+
+    async def get_stats(self, stat_type=None, reset=False, timeout=None):
+        self.calls += 1
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            if self.gate is not None:
+                await self.gate.wait()
+            return SimpleNamespace(stats=[SimpleNamespace(name=str(self.uid), value=self.value)])
+        finally:
+            self.in_flight -= 1
+
+
+async def _seed_user_and_nodes(session_factory, count: int) -> tuple[int, list[int]]:
+    async with session_factory() as session:
+        admin = Admin(username="admin", hashed_password="secret", role_id=3)
+        session.add(admin)
+        await session.flush()
+        user = User(username="user", admin_id=admin.id, proxy_settings=ProxyTable().dict(no_obj=True))
+        nodes = [
+            Node(
+                name=f"node-{index}",
+                address=f"10.0.0.{index}",
+                port=1000 + index,
+                api_port=2000 + index,
+                server_ca=f"ca{index}",
+                api_key=f"key{index}",
+                core_config_id=None,
+            )
+            for index in range(count)
+        ]
+        session.add_all([user, *nodes])
+        await session.flush()
+        user_id = user.id
+        node_ids = [node.id for node in nodes]
+        await session.commit()
+    return user_id, node_ids
+
+
+async def _used_traffic(session_factory, user_id: int) -> int:
+    async with session_factory() as session:
+        return await session.scalar(select(User.used_traffic).where(User.id == user_id))
+
+
+@pytest.mark.asyncio
+async def test_a_node_that_does_not_answer_does_not_stop_other_nodes_being_recorded(
+    monkeypatch: pytest.MonkeyPatch, session_factory
+):
+    """One node's stats call hangs; the healthy node's traffic is still written on every tick."""
+    user_id, (healthy_id, slow_id) = await _seed_user_and_nodes(session_factory, 2)
+    healthy = _StatsNode(healthy_id, user_id, value=100)
+    slow = _StatsNode(slow_id, user_id, value=7, gate=asyncio.Event())
+    nodes = [(healthy_id, healthy), (slow_id, slow)]
+    monkeypatch.setattr(record_usages.node_manager, "get_healthy_nodes", AsyncMock(return_value=nodes))
+    monkeypatch.setattr(record_usages.job_settings, "record_user_usages_interval", 0.05)
+    _patch_record_node_usage(monkeypatch, False)
+
+    try:
+        for tick in range(1, 4):
+            await asyncio.wait_for(record_usages.record_user_usages(), timeout=2)
+            assert await _used_traffic(session_factory, user_id) == 100 * tick
+        # The slow node was asked once, and never again while that request is in flight.
+        assert slow.calls == 1
+        assert slow.max_in_flight == 1
+    finally:
+        slow.gate.set()
+        await _settle()
+
+
+@pytest.mark.asyncio
+async def test_a_late_answer_is_written_exactly_once(monkeypatch: pytest.MonkeyPatch, session_factory):
+    """The slow node's traffic is not lost: it is written once when its answer finally arrives."""
+    user_id, (healthy_id, slow_id) = await _seed_user_and_nodes(session_factory, 2)
+    healthy = _StatsNode(healthy_id, user_id, value=100)
+    slow = _StatsNode(slow_id, user_id, value=7, gate=asyncio.Event())
+    nodes = [(healthy_id, healthy), (slow_id, slow)]
+    monkeypatch.setattr(record_usages.node_manager, "get_healthy_nodes", AsyncMock(return_value=nodes))
+    monkeypatch.setattr(record_usages.job_settings, "record_user_usages_interval", 0.05)
+    _patch_record_node_usage(monkeypatch, False)
+
+    try:
+        await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 100
+        # Nothing is written for the slow node until it answers.
+        await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 200
+
+        slow.gate.set()
+        await _settle()
+        # The late answer is written by the next tick, once. That tick takes it; the node
+        # is asked again only on the one after, so a second answer can never pile up on it.
+        await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 200 + 7 + 100
+        await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 200 + 7 + 100 + 100 + 7
+        assert slow.calls == 2
+    finally:
+        slow.gate.set()
+        await _settle()
+
+
+@pytest.mark.asyncio
+async def test_a_node_is_not_asked_again_while_its_request_is_in_flight(
+    monkeypatch: pytest.MonkeyPatch, session_factory
+):
+    """Three ticks pass while the slow node's first request is still in flight."""
+    user_id, (healthy_id, slow_id) = await _seed_user_and_nodes(session_factory, 2)
+    healthy = _StatsNode(healthy_id, user_id, value=100)
+    slow = _StatsNode(slow_id, user_id, value=7, gate=asyncio.Event())
+    nodes = [(healthy_id, healthy), (slow_id, slow)]
+    monkeypatch.setattr(record_usages.node_manager, "get_healthy_nodes", AsyncMock(return_value=nodes))
+    monkeypatch.setattr(record_usages.job_settings, "record_user_usages_interval", 0.05)
+    _patch_record_node_usage(monkeypatch, False)
+
+    try:
+        for _ in range(3):
+            await record_usages.record_user_usages()
+        assert healthy.calls == 3
+        assert slow.calls == 1
+        assert slow.max_in_flight == 1
+        assert slow_id in record_usages._user_usage_collections
+    finally:
+        slow.gate.set()
+        await _settle()
+
+
+async def _settle(seconds: float = 0.3) -> None:
+    """Let a handed-off write finish; it runs in its own task after the tick returned."""
+    await asyncio.sleep(seconds)
+
+
+@pytest.mark.asyncio
+async def test_a_late_answer_is_written_once_however_many_ticks_pass_while_it_is_in_flight(
+    monkeypatch: pytest.MonkeyPatch, session_factory
+):
+    """Every tick sees the slow request still in flight; its one answer must still be written once."""
+    user_id, (healthy_id, slow_id) = await _seed_user_and_nodes(session_factory, 2)
+    healthy = _StatsNode(healthy_id, user_id, value=100)
+    slow = _StatsNode(slow_id, user_id, value=7, gate=asyncio.Event())
+    nodes = [(healthy_id, healthy), (slow_id, slow)]
+    monkeypatch.setattr(record_usages.node_manager, "get_healthy_nodes", AsyncMock(return_value=nodes))
+    monkeypatch.setattr(record_usages.job_settings, "record_user_usages_interval", 0.05)
+    _patch_record_node_usage(monkeypatch, False)
+
+    try:
+        for _ in range(3):
+            await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 300
+
+        slow.gate.set()
+        await _settle()
+        # One answer of 7, written once, however many ticks passed while it was in flight.
+        await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 300 + 7 + 100
+        await record_usages.record_user_usages()
+        assert await _used_traffic(session_factory, user_id) == 300 + 7 + 100 + 100 + 7
+        assert slow.calls == 2
+    finally:
+        slow.gate.set()
+        await _settle()
