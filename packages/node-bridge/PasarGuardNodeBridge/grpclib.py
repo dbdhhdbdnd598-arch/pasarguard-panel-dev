@@ -18,7 +18,7 @@ from python_socks.async_.asyncio import Proxy
 from PasarGuardNodeBridge.abstract_node import PasarGuardNode
 from PasarGuardNodeBridge.common import service_grpc
 from PasarGuardNodeBridge.common import service_pb2 as service
-from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError
+from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError, mask_secrets
 from PasarGuardNodeBridge.storage import LifecycleOperation, LifecycleStatus
 from PasarGuardNodeBridge.tls import TLSPolicy, TLSStatus, verification_error_detail
 from PasarGuardNodeBridge.utils import format_host_for_url, grpc_to_http_status, normalize_host
@@ -388,7 +388,8 @@ class Node(PasarGuardNode):
             except Exception as e:
                 error_type = type(e).__name__
                 self.logger.warning(
-                    f"[{self.name}] Chunked gRPC sync failed for {len(users)} user(s) | Error: {error_type} - {e!s}"
+                    f"[{self.name}] Chunked gRPC sync failed for {len(users)} user(s) | "
+                    f"Error: {error_type} - {mask_secrets(str(e), users)}"
                 )
                 # The node answers INTERNAL "failed to update users" (or "user sync failed" on nodes that
                 # hide the backend error) when its backend refused the batch; anything else (UNAVAILABLE,
@@ -398,7 +399,9 @@ class Node(PasarGuardNode):
                     and e.status is Status.INTERNAL
                     and (e.message or "").startswith(("failed to update users", "user sync failed"))
                 )
-                return FailedUsers(users, rejected=rejected, detail=e.message if rejected else str(e))
+                return FailedUsers(
+                    users, rejected=rejected, detail=mask_secrets(e.message if rejected else str(e), users)
+                )
 
     async def list_routing_rules(self, timeout: int | None = None) -> service.RoutingRulesResponse | None:
         timeout = timeout or self._default_timeout
@@ -493,14 +496,15 @@ class Node(PasarGuardNode):
                     except Exception as e:
                         error_type = type(e).__name__
                         self.logger.warning(
-                            f"[{self.name}] Failed to sync user {user.email} | Error: {error_type} - {e!s}"
+                            f"[{self.name}] Failed to sync user {user.email} | "
+                            f"Error: {error_type} - {mask_secrets(str(e), [user])}"
                         )
                         failed.append(user)
                 await stream.end()
         except Exception as e:
             # Stream-level failure - all users failed
             error_type = type(e).__name__
-            self.logger.error(f"[{self.name}] Stream failed | Error: {error_type} - {e!s}")
+            self.logger.error(f"[{self.name}] Stream failed | Error: {error_type} - {mask_secrets(str(e), users)}")
             return users
         return failed
 

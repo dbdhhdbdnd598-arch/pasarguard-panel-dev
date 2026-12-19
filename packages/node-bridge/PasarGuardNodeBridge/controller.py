@@ -58,6 +58,24 @@ class NodeAPIError(Exception):
         return f"NodeAPIError(code={self.code}, detail={self.detail})"
 
 
+SECRET_MASK = "***"
+
+
+def mask_secrets(text: str, users: Iterable[User]) -> str:
+    """Replace the OpenVPN password of each user in ``text`` with ``SECRET_MASK``.
+
+    A node's error text is external input and may quote the credentials it refused. The bridge
+    logs that text and keeps it for the retry backoff, so it is masked where the text is
+    produced. Only a user's own non-blank password is replaced: text about users without
+    OpenVPN credentials is returned unchanged.
+    """
+    for user in users:
+        password = user.proxies.open_vpn.password
+        if password:
+            text = text.replace(password, SECRET_MASK)
+    return text
+
+
 class Health(IntEnum):
     NOT_CONNECTED = 0
     BROKEN = 1
@@ -801,6 +819,7 @@ class Controller:
         back off from 2 s to 60 s, and after about 10 minutes an add is retried every 5 minutes. A
         removal stays at 60 s: holding it leaves a disabled or deleted user on the node.
         """
+        detail = mask_secrets(detail, [user])
         now = asyncio.get_running_loop().time()
         entry = self._sync_retries.get(user.email)
         if entry is None:

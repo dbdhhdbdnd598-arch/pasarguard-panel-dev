@@ -12,7 +12,7 @@ from google.protobuf.message import DecodeError, Message
 from PasarGuardNodeBridge.abstract_node import PasarGuardNode
 from PasarGuardNodeBridge.aiohttp_compat import BufferedStatusError, LazyClientSession, buffer_response, make_timeout
 from PasarGuardNodeBridge.common import service_pb2 as service
-from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError
+from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError, mask_secrets
 from PasarGuardNodeBridge.storage import LifecycleOperation, LifecycleStatus
 from PasarGuardNodeBridge.tls import verification_error_detail
 from PasarGuardNodeBridge.utils import format_host_for_url
@@ -392,7 +392,8 @@ class Node(PasarGuardNode):
             except Exception as e:
                 error_type = type(e).__name__
                 self.logger.warning(
-                    f"[{self.name}] Chunked REST sync failed for {len(users)} user(s) | Error: {error_type} - {e!s}"
+                    f"[{self.name}] Chunked REST sync failed for {len(users)} user(s) | "
+                    f"Error: {error_type} - {mask_secrets(str(e), users)}"
                 )
                 # The node answers 500 with its backend's error when it refused the batch. It answers
                 # "backend not initialized" or "backend is not started" (also 500) or 503 when no core
@@ -403,7 +404,7 @@ class Node(PasarGuardNode):
                     and e.response.status_code == 500
                     and detail not in ("backend not initialized", "backend is not started")
                 )
-                return FailedUsers(users, rejected=rejected, detail=detail if rejected else str(e))
+                return FailedUsers(users, rejected=rejected, detail=mask_secrets(detail if rejected else str(e), users))
 
     async def list_routing_rules(self, timeout: int | None = None) -> service.RoutingRulesResponse | None:
         timeout = timeout or self._default_timeout
@@ -514,7 +515,10 @@ class Node(PasarGuardNode):
                 )
             except Exception as e:
                 error_type = type(e).__name__
-                self.logger.warning(f"[{self.name}] Failed to sync user {user.email} | Error: {error_type} - {e!s}")
+                self.logger.warning(
+                    f"[{self.name}] Failed to sync user {user.email} | "
+                    f"Error: {error_type} - {mask_secrets(str(e), [user])}"
+                )
                 failed.append(user)
         return failed
 
