@@ -54,12 +54,18 @@ USER_USAGE_HISTORY_MAX_PENDING_BUCKETS = 6
 BUFFERED_USER_USAGE_HISTORY_DIALECTS = ("postgresql", "mysql")
 ONLINE_AT_WRITE_INTERVAL = td(minutes=1)
 DEADLOCK_MAX_RETRIES = 5
+# A node's stats request may take this long before the bridge gives up on it.
+_STATS_TIMEOUT = 30
 
 # Prevent overlapping usage jobs from stacking writes (and deadlocks) when
 # node stats calls take longer than the scheduler interval.
 _user_usage_running = False
 _node_usage_running = False
 _usage_coefficient_cache: dict[int, tuple[float, float]] = {}
+# Per node: its user stats request still in flight (see _record_user_usages_impl).
+_user_usage_collections: dict[int, asyncio.Task] = {}
+# Answers not written yet: (node_id, coefficient, stats), taken by the next write.
+_ready_user_usage: list[tuple[int, float, list]] = []
 
 
 def _monotonic_now() -> float:
@@ -1028,7 +1034,7 @@ async def get_users_stats(node: PasarGuardNode, node_id: int | None = None):
     node_label = node_id if node_id is not None else getattr(node, "node_id", "unknown")
     try:
         # Caller holds API_SEM so extra+stats can share one slot without deadlock.
-        stats_response = await node.get_stats(stat_type=StatType.UsersStat, reset=True, timeout=30)
+        stats_response = await node.get_stats(stat_type=StatType.UsersStat, reset=True, timeout=_STATS_TIMEOUT)
         validated_params, invalid_uids = _process_users_stats_response(stats_response)
 
         if invalid_uids:
@@ -1118,6 +1124,105 @@ async def calculate_users_usage(api_params: dict, usage_coefficient: dict) -> li
     return [{"uid": uid, "value": value} for uid, value in users_usage.items()]
 
 
+async def _collect_user_usage(node_id: int, node: PasarGuardNode) -> None:
+    """Collect one node's usage and hand the result to the next write.
+
+    The request is never cancelled: its answer zeroes the node's counters, so a
+    request dropped on the way loses that traffic. The answer goes to the ready
+    list exactly once, here. The node stays marked as asked until the tick has
+    taken that answer, so it is never asked again while one is still unwritten.
+    """
+    try:
+        _, coeff, stats = await _collect_node_user_usage(node, node_id)
+    except Exception as exc:
+        logger.warning("Failed to collect usage for node %s: %s", node_id, exc)
+        coeff, stats = 1.0, []
+    _ready_user_usage.append((node_id, coeff, stats))
+
+
+def _take_ready_usage() -> tuple[dict, dict]:
+    """Everything collected since the last write, as (stats per node, coefficient per node)."""
+    usage_coefficient = {}
+    api_params = {}
+    for node_id, coeff, stats in _ready_user_usage:
+        # One answer per node is ever pending (see _collect_user_usage).
+        _user_usage_collections.pop(node_id, None)
+        usage_coefficient[node_id] = coeff
+        api_params[node_id] = stats
+    _ready_user_usage.clear()
+    return api_params, usage_coefficient
+
+
+async def _write_user_usage(api_params: dict, usage_coefficient: dict) -> None:
+    users_usage = await calculate_users_usage(api_params, usage_coefficient)
+    if not users_usage:
+        logger.debug("No user usage to record")
+        return
+
+    admin_usage, valid_user_ids = await calculate_admin_usage(users_usage)
+    if not valid_user_ids:
+        logger.warning("Skipping user usage recording; no matching users found for received stats")
+        return
+
+    # Filter valid users - only include users with actual non-zero traffic
+    valid_users_usage = [usage for usage in users_usage if int(usage["uid"]) in valid_user_ids and usage["value"] > 0]
+
+    # Update User table with concurrency control
+    if valid_users_usage:
+        online_at = dt.now(UTC)
+        # Supported engines update each row once, including a due online timestamp.
+        untouched = await update_users_traffic(valid_users_usage, online_at=online_at)
+        if untouched:
+            try:
+                await touch_users_online_at(untouched, online_at)
+            except Exception:
+                # Traffic totals are authoritative. A delayed online timestamp is
+                # preferable to aborting the rest of the usage accounting cycle.
+                logger.exception("Failed to update throttled user online timestamps")
+        logger.debug(f"Updated {len(valid_users_usage)} users")
+
+    # Update Admin table with concurrency control
+    if admin_usage:
+        ordered = sorted(admin_usage.items())
+        async with JOB_SEM:
+            if await get_dialect() == "mysql" and _mysql_json_updates_available() and len(ordered) > 1:
+                # Bound each payload while keeping all admin increments in one transaction.
+                stmt, _ = _mysql_traffic_update(Admin)
+                params = [
+                    {"deltas": json.dumps(batch, separators=(",", ":"))}
+                    for batch in _chunked(ordered, MYSQL_JSON_BATCH_SIZE)
+                ]
+                await safe_execute(stmt, params)
+            else:
+                admin_stmt = (
+                    update(Admin)
+                    .where(Admin.id == bindparam("admin_id"))
+                    .values(used_traffic=Admin.used_traffic + bindparam("value"))
+                    .execution_options(synchronize_session=False)
+                )
+                await safe_execute(admin_stmt, [{"admin_id": aid, "value": val} for aid, val in ordered])
+        logger.debug(f"Updated {len(ordered)} admins")
+        try:
+            await enforce_admin_limits_now(logger=logger)
+        except Exception:
+            logger.exception("Failed to enforce admin limits after usage recording")
+    if not (await general_settings()).usage.record_node_usage:
+        return
+
+    # Batch all node user usage writes into single operation
+    # Filter params to only valid users
+    filtered_node_params = {}
+    for node_id, params in api_params.items():
+        filtered_params = [param for param in params if int(param["uid"]) in valid_user_ids]
+        if filtered_params:
+            filtered_node_params[node_id] = filtered_params
+
+    if filtered_node_params:
+        await record_user_stats(filtered_node_params, usage_coefficient)
+        total_records = sum(len(params) for params in filtered_node_params.values())
+        logger.debug(f"Processed {total_records} node user usage deltas across {len(filtered_node_params)} nodes")
+
+
 async def _record_user_usages_impl():
     """
     Internal implementation of record_user_usages.
@@ -1131,7 +1236,7 @@ async def _record_user_usages_impl():
     except Exception:
         logger.exception("Failed to flush due node user usage history; pending rows will be retried")
 
-    nodes: tuple[int, PasarGuardNode] = await node_manager.get_healthy_nodes()
+    nodes = await node_manager.get_healthy_nodes()
 
     if not nodes:
         logger.debug("No healthy nodes found, skipping user usage recording")
@@ -1140,98 +1245,26 @@ async def _record_user_usages_impl():
     logger.debug(f"Starting user usage recording for {len(nodes)} nodes")
 
     try:
-        collected = await asyncio.gather(
-            *[_collect_node_user_usage(node, node_id) for node_id, node in nodes],
-            return_exceptions=True,
-        )
-        usage_coefficient = {}
-        api_params = {}
-        for i, result in enumerate(collected):
-            node_id = nodes[i][0]
-            if isinstance(result, Exception):
-                logger.warning("Failed to collect usage for node %s: %s", node_id, result)
-                usage_coefficient[node_id] = 1.0
-                api_params[node_id] = []
-                continue
-            _, coeff, stats = result
-            usage_coefficient[node_id] = coeff
-            api_params[node_id] = stats
+        # One request per node. A node is asked again only once the tick has taken its
+        # previous answer: the answer zeroes its counters, and a second request would
+        # race the first. Its traffic is written by the next tick after it answers.
+        for node_id, node in nodes:
+            if node_id not in _user_usage_collections:
+                _user_usage_collections[node_id] = asyncio.create_task(_collect_user_usage(node_id, node))
+        in_flight = [task for task in _user_usage_collections.values() if not task.done()]
+        if in_flight:
+            # Return before the next tick, like the health check does: a node that has not
+            # answered by then keeps its request running and holds up only its own traffic.
+            await asyncio.wait(in_flight, timeout=job_settings.record_user_usages_interval * 0.8)
 
-        users_usage = await calculate_users_usage(api_params, usage_coefficient)
-        if not users_usage:
-            logger.debug("No user usage to record")
-            return
-
-        admin_usage, valid_user_ids = await calculate_admin_usage(users_usage)
-        if not valid_user_ids:
-            logger.warning("Skipping user usage recording; no matching users found for received stats")
-            return
-
-        # Filter valid users - only include users with actual non-zero traffic
-        valid_users_usage = [
-            usage for usage in users_usage if int(usage["uid"]) in valid_user_ids and usage["value"] > 0
-        ]
-
-        # Update User table with concurrency control
-        if valid_users_usage:
-            online_at = dt.now(UTC)
-            # Supported engines update each row once, including a due online timestamp.
-            untouched = await update_users_traffic(valid_users_usage, online_at=online_at)
-            if untouched:
-                try:
-                    await touch_users_online_at(untouched, online_at)
-                except Exception:
-                    # Traffic totals are authoritative. A delayed online timestamp is
-                    # preferable to aborting the rest of the usage accounting cycle.
-                    logger.exception("Failed to update throttled user online timestamps")
-            logger.debug(f"Updated {len(valid_users_usage)} users")
-
-        # Update Admin table with concurrency control
-        if admin_usage:
-            ordered = sorted(admin_usage.items())
-            async with JOB_SEM:
-                if await get_dialect() == "mysql" and _mysql_json_updates_available() and len(ordered) > 1:
-                    # Bound each payload while keeping all admin increments in one transaction.
-                    stmt, _ = _mysql_traffic_update(Admin)
-                    params = [
-                        {"deltas": json.dumps(batch, separators=(",", ":"))}
-                        for batch in _chunked(ordered, MYSQL_JSON_BATCH_SIZE)
-                    ]
-                    await safe_execute(stmt, params)
-                else:
-                    admin_stmt = (
-                        update(Admin)
-                        .where(Admin.id == bindparam("admin_id"))
-                        .values(used_traffic=Admin.used_traffic + bindparam("value"))
-                        .execution_options(synchronize_session=False)
-                    )
-                    await safe_execute(admin_stmt, [{"admin_id": aid, "value": val} for aid, val in ordered])
-            logger.debug(f"Updated {len(ordered)} admins")
-            try:
-                await enforce_admin_limits_now(logger=logger)
-            except Exception:
-                logger.exception("Failed to enforce admin limits after usage recording")
-        if not (await general_settings()).usage.record_node_usage:
-            return
-
-        # Batch all node user usage writes into single operation
-        # Filter params to only valid users
-        filtered_node_params = {}
-        for node_id, params in api_params.items():
-            filtered_params = [param for param in params if int(param["uid"]) in valid_user_ids]
-            if filtered_params:
-                filtered_node_params[node_id] = filtered_params
-
-        if filtered_node_params:
-            await record_user_stats(filtered_node_params, usage_coefficient)
-            total_records = sum(len(params) for params in filtered_node_params.values())
-            logger.debug(f"Processed {total_records} node user usage deltas across {len(filtered_node_params)} nodes")
+        api_params, usage_coefficient = _take_ready_usage()
+        if api_params:
+            await _write_user_usage(api_params, usage_coefficient)
 
         job_duration = time.time() - job_start_time
         logger.debug(
             f"User usage recording completed in {job_duration:.2f}s: "
-            f"{len(valid_users_usage)} users, {len(admin_usage)} admins, "
-            f"{len(filtered_node_params)} nodes"
+            f"{len(api_params)} nodes, {sum(not task.done() for task in _user_usage_collections.values())} still answering"
         )
 
     except Exception:
