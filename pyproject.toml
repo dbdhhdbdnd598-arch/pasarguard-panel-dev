@@ -75,6 +75,12 @@ line-ending = "auto"
 docstring-code-format = false
 docstring-code-line-length = "dynamic"
 
+[tool.uv.sources]
+pasarguard-node-bridge = { workspace = true }
+
+[tool.uv.workspace]
+members = ["packages/node-bridge"]
+
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",

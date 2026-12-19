@@ -7,6 +7,12 @@ resolution-markers = [
     "platform_python_implementation == 'PyPy'",
 ]
 
+[manifest]
+members = [
+    "pasarguard",
+    "pasarguard-node-bridge",
+]
+
 [[package]]
 name = "aiocache"
 version = "0.12.3"
@@ -1184,7 +1190,7 @@ requires-dist = [
     { name = "nats-py", specifier = ">=2.17.0" },
     { name = "opentelemetry-api", specifier = ">=1.46.1" },
     { name = "packaging", specifier = ">=26.4" },
-    { name = "pasarguard-node-bridge", specifier = ">=0.11.2" },
+    { name = "pasarguard-node-bridge", editable = "packages/node-bridge" },
     { name = "psutil", specifier = ">=7.2.2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
@@ -1219,7 +1225,7 @@ dev = [
 [[package]]
 name = "pasarguard-node-bridge"
 version = "0.11.2"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/node-bridge" }
 dependencies = [
     { name = "aiohttp" },
     { name = "aiohttp-socks" },
@@ -1229,9 +1235,16 @@ dependencies = [
     { name = "protobuf" },
     { name = "python-socks" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/60/9a97159aa20996163f1b441ac7ce1f3c3998965229c5b0538606e7a89ecc/pasarguard_node_bridge-0.11.2.tar.gz", hash = "sha256:d67f4e285111a4df5055fcf500d51dd9f842a3272a952d382e9561d46832e10c", size = 175823, upload-time = "2026-11-17T06:47:35.946Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/70/4b684311aa3095725d5cfb7448ae6e2c5c8a0072ca007400cfb22614f417/pasarguard_node_bridge-0.11.2-py3-none-any.whl", hash = "sha256:cd9f79994d24573b35f6f51edf75aea005abdaaf8ac122b388b79c1fc2265d1e", size = 74593, upload-time = "2026-11-17T06:47:34.607Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", specifier = ">=3.13.5" },
+    { name = "aiohttp-socks", specifier = ">=0.11.0" },
+    { name = "cryptography", specifier = ">=42" },
+    { name = "grpclib", specifier = ">=0.4.9" },
+    { name = "packaging", specifier = ">=26.2" },
+    { name = "protobuf", specifier = ">=6.33.6" },
+    { name = "python-socks", extras = ["asyncio"], specifier = ">=2.8.1" },
 ]
 
 [[package]]
