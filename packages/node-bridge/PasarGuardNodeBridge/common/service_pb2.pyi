@@ -12,6 +12,7 @@ class BackendType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     XRAY: _ClassVar[BackendType]
     WIREGUARD: _ClassVar[BackendType]
     MTPROTO: _ClassVar[BackendType]
+    OPEN_VPN: _ClassVar[BackendType]
 
 class StatType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -24,6 +25,7 @@ class StatType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
 XRAY: BackendType
 WIREGUARD: BackendType
 MTPROTO: BackendType
+OPEN_VPN: BackendType
 Outbounds: StatType
 Outbound: StatType
 Inbounds: StatType
@@ -249,8 +251,18 @@ class Mtproto(_message.Message):
     max_unique_ips: int
     def __init__(self, secret: _Optional[str] = ..., user_ad_tag: _Optional[str] = ..., max_tcp_conns: _Optional[int] = ..., max_unique_ips: _Optional[int] = ...) -> None: ...
 
+class OpenVpnUser(_message.Message):
+    __slots__ = ("username", "password", "max_concurrent_connections")
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    MAX_CONCURRENT_CONNECTIONS_FIELD_NUMBER: _ClassVar[int]
+    username: str
+    password: str
+    max_concurrent_connections: int
+    def __init__(self, username: _Optional[str] = ..., password: _Optional[str] = ..., max_concurrent_connections: _Optional[int] = ...) -> None: ...
+
 class Proxy(_message.Message):
-    __slots__ = ("vmess", "vless", "trojan", "shadowsocks", "wireguard", "hysteria", "masque", "mtproto")
+    __slots__ = ("vmess", "vless", "trojan", "shadowsocks", "wireguard", "hysteria", "masque", "mtproto", "open_vpn")
     VMESS_FIELD_NUMBER: _ClassVar[int]
     VLESS_FIELD_NUMBER: _ClassVar[int]
     TROJAN_FIELD_NUMBER: _ClassVar[int]
@@ -259,6 +271,7 @@ class Proxy(_message.Message):
     HYSTERIA_FIELD_NUMBER: _ClassVar[int]
     MASQUE_FIELD_NUMBER: _ClassVar[int]
     MTPROTO_FIELD_NUMBER: _ClassVar[int]
+    OPEN_VPN_FIELD_NUMBER: _ClassVar[int]
     vmess: Vmess
     vless: Vless
     trojan: Trojan
@@ -267,7 +280,8 @@ class Proxy(_message.Message):
     hysteria: Hysteria
     masque: Masque
     mtproto: Mtproto
-    def __init__(self, vmess: _Optional[_Union[Vmess, _Mapping]] = ..., vless: _Optional[_Union[Vless, _Mapping]] = ..., trojan: _Optional[_Union[Trojan, _Mapping]] = ..., shadowsocks: _Optional[_Union[Shadowsocks, _Mapping]] = ..., wireguard: _Optional[_Union[Wireguard, _Mapping]] = ..., hysteria: _Optional[_Union[Hysteria, _Mapping]] = ..., masque: _Optional[_Union[Masque, _Mapping]] = ..., mtproto: _Optional[_Union[Mtproto, _Mapping]] = ...) -> None: ...
+    open_vpn: OpenVpnUser
+    def __init__(self, vmess: _Optional[_Union[Vmess, _Mapping]] = ..., vless: _Optional[_Union[Vless, _Mapping]] = ..., trojan: _Optional[_Union[Trojan, _Mapping]] = ..., shadowsocks: _Optional[_Union[Shadowsocks, _Mapping]] = ..., wireguard: _Optional[_Union[Wireguard, _Mapping]] = ..., hysteria: _Optional[_Union[Hysteria, _Mapping]] = ..., masque: _Optional[_Union[Masque, _Mapping]] = ..., mtproto: _Optional[_Union[Mtproto, _Mapping]] = ..., open_vpn: _Optional[_Union[OpenVpnUser, _Mapping]] = ...) -> None: ...
 
 class User(_message.Message):
     __slots__ = ("email", "proxies", "inbounds")

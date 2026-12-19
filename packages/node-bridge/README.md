@@ -164,6 +164,17 @@ proxies = Bridge.create_proxy(
 )
 ```
 
+For an OpenVPN node, pass the user's username and password. `proxies.open_vpn` is set only when both are
+not blank. `openvpn_max_concurrent_connections` of `None` or `0` means unlimited concurrent sessions.
+
+```python
+proxies = Bridge.create_proxy(
+    openvpn_username="alice",
+    openvpn_password="s3cret",  # never logged by the bridge
+    openvpn_max_concurrent_connections=3,  # optional
+)
+```
+
 ## Start/Stop Lifecycle
 
 You should `start()` before calling stats/sync/log methods.
@@ -171,7 +182,7 @@ You should `start()` before calling stats/sync/log methods.
 ```python
 await node.start(
     config=config_json_string,
-    backend_type=service.BackendType.XRAY,  # or service.BackendType.WIREGUARD / service.BackendType.MTPROTO
+    backend_type=service.BackendType.XRAY,  # or service.BackendType.WIREGUARD / MTPROTO / OPEN_VPN
     users=[user],  # optional initial user set
     keep_alive=30,  # optional
     exclude_inbounds=[],  # optional

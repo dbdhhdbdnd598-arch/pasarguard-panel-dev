@@ -7,6 +7,7 @@ from PasarGuardNodeBridge.common.service_pb2 import (
     Hysteria,
     Masque,
     Mtproto,
+    OpenVpnUser,
     Proxy,
     Shadowsocks,
     Trojan,
@@ -36,6 +37,9 @@ def create_proxy(
     mtproto_user_ad_tag: str | None = None,
     mtproto_max_tcp_conns: int | None = None,
     mtproto_max_unique_ips: int | None = None,
+    openvpn_username: str | None = None,
+    openvpn_password: str | None = None,
+    openvpn_max_concurrent_connections: int | None = None,
 ) -> Proxy:
     if wireguard_peer_ips is None:
         wireguard_peer_ips = []
@@ -51,6 +55,15 @@ def create_proxy(
             max_unique_ips=mtproto_max_unique_ips or 0,
         )
 
+    # Same rule for OpenVPN: a user needs both a username and a password to be an OpenVPN user.
+    open_vpn = None
+    if openvpn_username and openvpn_username.strip() and openvpn_password and openvpn_password.strip():
+        open_vpn = OpenVpnUser(
+            username=openvpn_username,
+            password=openvpn_password,
+            max_concurrent_connections=openvpn_max_concurrent_connections or 0,
+        )
+
     return Proxy(
         vmess=Vmess(id=vmess_id),
         vless=Vless(id=vless_id, flow=vless_flow),
@@ -60,6 +73,7 @@ def create_proxy(
         hysteria=Hysteria(auth=hysteria_auth),
         masque=Masque(**{"pass": masque_pass}),
         mtproto=mtproto,
+        open_vpn=open_vpn,
     )
 
 

@@ -38,6 +38,8 @@ exclude = ["PasarGuardNodeBridge/common"]
 ignore = [
     "N999",   # package is named PasarGuardNodeBridge to match the published API/import name
     "BLE001", # this is a network client library; boundaries must catch arbitrary grpc/aiohttp/ssl errors
+    "UP037",  # upstream 0.11.2 source is kept as released; these are newer pyupgrade rewrites of valid code
+    "UP043",
 ]
 
 [build-system]
