@@ -74,7 +74,7 @@ def create_core(
         "type": type,
         "exclude_inbound_tags": list(exclude or []),
         "fallbacks_inbound_tags": list(
-            fallbacks or ([] if type in {"wg", "mtproto"} else ["fallback-A", "fallback-B"])
+            fallbacks or ([] if type in {"wg", "mtproto", "openvpn"} else ["fallback-A", "fallback-B"])
         ),
     }
     response = client.post("/api/core", headers=auth_headers(access_token), json=payload)

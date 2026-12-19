@@ -50,7 +50,7 @@ from app.db.models import (
     inbounds_groups_association,
     users_groups_association,
 )
-from app.models.proxy import MtprotoSettings, ProxyTable
+from app.models.proxy import MtprotoSettings, OpenVPNSettings, ProxyTable
 from app.models.stats import (
     Period,
     UserCountMetric,
@@ -74,6 +74,7 @@ from app.models.user import (
 )
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
 from app.subscription.sub_update_buffer import flush_user_sub_updates, queue_user_sub_update
+from app.utils.openvpn import assign_openvpn_usernames
 from app.utils.performance import phase
 
 from .general import (
@@ -1191,6 +1192,7 @@ async def create_user(
     db.add(db_user)
     await db.flush()
     await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(groups))
+    assign_openvpn_usernames([db_user])
 
     if new_user.next_plan:
         db_user.next_plan = NextPlan(user_id=db_user.id, **new_user.next_plan.model_dump())
@@ -1227,6 +1229,7 @@ async def create_users_bulk(
     await db.flush()
     group_tags = await tags_from_groups(groups)
     await sync_users_allocations(db, db_users, tags_by_user={user.id: group_tags for user in db_users})
+    assign_openvpn_usernames(db_users)
 
     next_plans: list[NextPlan] = []
     for db_user, new_user in zip(db_users, new_users):
@@ -1529,6 +1532,12 @@ def build_revoked_proxy_settings(db_user: User) -> dict:
     if isinstance(mtproto, dict):
         proxy_settings.mtproto = MtprotoSettings.model_validate(
             {key: mtproto[key] for key in ("user_ad_tag", "max_tcp_conns", "max_unique_ips") if key in mtproto}
+        )
+    # The same for OpenVPN: the password is rotated by the write path, the session limit is the admin's setting.
+    openvpn = db_user.proxy_settings.get("openvpn")
+    if isinstance(openvpn, dict):
+        proxy_settings.openvpn = OpenVPNSettings.model_validate(
+            {"max_concurrent_connections": openvpn.get("max_concurrent_connections", 0)}
         )
     return proxy_settings.dict()
 

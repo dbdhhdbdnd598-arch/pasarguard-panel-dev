@@ -22,6 +22,55 @@ def generate_mtproto_secret() -> str:
     return secrets.token_hex(16)
 
 
+# The node's rule for an OpenVPN username (backend/openvpn/user.go): it is written into management
+# replies and log lines and becomes the session's common name.
+_OPENVPN_USERNAME_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
+_UINT32_MAX = 4294967295
+
+
+def generate_openvpn_password() -> str:
+    """A new random OpenVPN password: one line of URL-safe ASCII, so it fits an auth-user-pass file.
+
+    The node compares it in clear over OpenVPN's management interface, so it cannot be hashed.
+    """
+    return secrets.token_urlsafe(24)
+
+
+class OpenVPNSettings(BaseModel):
+    # None means "no credential yet": the read path never invents one; write paths assign it.
+    username: str | None = None
+    password: str | None = None
+    # Concurrent OpenVPN sessions this user may hold; 0 means unlimited. Enforced by the node.
+    max_concurrent_connections: int = Field(default=0, ge=0, le=_UINT32_MAX, strict=True)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def validate_username(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("openvpn username must be a string")  # noqa: TRY004
+        value = value.strip()
+        if not value:
+            return None
+        if not _OPENVPN_USERNAME_RE.fullmatch(value):
+            raise ValueError("openvpn username must be 1..64 characters from [A-Za-z0-9_.@-]")
+        return value
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def validate_password(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("openvpn password must be a string")  # noqa: TRY004
+        # The password is one line of an auth-user-pass file, so it cannot hold line breaks.
+        if "\n" in value or "\r" in value:
+            raise ValueError("openvpn password must be a single line")
+        # Blank means "no password yet"; a write path that needs one issues it.
+        return value.strip() or None
+
+
 class VMessSettings(BaseModel):
     id: UUID = Field(default_factory=uuid4)
 
@@ -53,6 +102,7 @@ class HysteriaSettings(BaseModel):
 
 class MasqueSettings(BaseModel):
     password: str = Field(default_factory=random_password, min_length=1)
+
 
 class WireGuardPeerIPs(BaseModel):
     peer_ips: list[str] = Field(default_factory=list)
@@ -171,8 +221,30 @@ class ProxyTable(BaseModel):
     hysteria: HysteriaSettings = Field(default_factory=HysteriaSettings)
     masque: MasqueSettings = Field(default_factory=MasqueSettings)
     mtproto: MtprotoSettings = Field(default_factory=MtprotoSettings)
+    openvpn: OpenVPNSettings = Field(default_factory=OpenVPNSettings)
 
     def dict(self, *, no_obj=True, **kwargs):
         if no_obj:
             return json.loads(self.model_dump_json())
         return super().model_dump(**kwargs)
+
+
+class OpenVPNSettingsResponse(OpenVPNSettings):
+    """A user's OpenVPN settings on a response: the password is kept in memory but never serialised."""
+
+    password: str | None = Field(default=None, exclude=True)
+
+
+class ProxyTableResponse(ProxyTable):
+    """``ProxyTable`` as returned by the API. It differs in one way: the OpenVPN password is left out of
+    every dump, so it reaches a user only through their own .ovpn. Code that must send a user's
+    credentials to a node reads them with ``node_settings`` instead of the public dump.
+    """
+
+    openvpn: OpenVPNSettingsResponse = Field(default_factory=OpenVPNSettingsResponse)
+
+    def node_settings(self) -> dict:
+        """The settings with every credential, for the node sync. Not for a response."""
+        dumped = self.dict()
+        dumped["openvpn"]["password"] = self.openvpn.password
+        return dumped

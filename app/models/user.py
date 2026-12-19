@@ -6,7 +6,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import DataLimitResetStrategy, UserStatus
 from app.models.admin import AdminBase, AdminContactInfo
-from app.models.proxy import ProxyTable, ShadowsocksMethods
+from app.models.proxy import ProxyTable, ProxyTableResponse, ShadowsocksMethods
 from app.models.stats import Period, PeriodStartStat, StatList
 from app.utils.helpers import fix_datetime_timezone
 
@@ -133,6 +133,8 @@ class UserStatusToggle(BaseModel):
 
 
 class UserNotificationResponse(User):
+    # Responses never carry the OpenVPN password: it reaches a user only through their own .ovpn.
+    proxy_settings: ProxyTableResponse = Field(default_factory=ProxyTableResponse)
     id: int
     username: str
     status: UserStatus

@@ -5,6 +5,7 @@ from app import notification
 from app.core.hosts import host_manager
 from app.core.live_update import node_facing, only_live_parts_changed
 from app.core.manager import core_manager
+from app.core.openvpn import OpenVPNKeyStore, generate_openvpn_pki, seal_pki
 from app.db import AsyncSession
 from app.db.crud.core import (
     create_core_config,
@@ -42,10 +43,54 @@ from app.models.reality_scan import RealityScanRequest, RealityScanResult
 from app.node.sync import sync_users
 from app.operation import BaseOperation
 from app.utils.certificate import CertificateFingerprintError, get_certificate_fingerprint
+from app.utils.jwt import get_secret_key
 from app.utils.logger import get_logger
 from app.utils.reality_scan import RealityScanError, scan_reality_target
 
 logger = get_logger("core-operation")
+
+
+class OpenVPNConfigError(ValueError):
+    """The request's OpenVPN config cannot be turned into a storable one."""
+
+
+def _openvpn_pki_action(config: dict) -> str:
+    """What to do with the PKI: ``generate``, ``keep`` or ``rotate``. Anything else is refused."""
+    pki = config.get("pki")
+    if pki is None or pki == "generate":
+        return "generate"
+    if pki == "keep":
+        return "keep"
+    if pki == "rotate":
+        return "rotate"
+    if isinstance(pki, dict):
+        return "keep"
+    raise OpenVPNConfigError('pki must be "generate", "rotate" or "keep"; the panel generates the PKI')
+
+
+async def _resolve_openvpn_config(config: dict, stored_config: dict | None, key_store) -> dict:
+    """The config as it is stored: the requested instances with the PKI they should have.
+
+    The PKI is never taken from a request. On create the panel generates it; on modify an absent or
+    ``keep`` PKI keeps the stored one, so an edit of a port does not invalidate every client, and
+    ``rotate`` replaces it. The server key is sealed before it is stored anywhere.
+    """
+    if not isinstance(config, dict) or not isinstance(config.get("instances"), list):
+        raise OpenVPNConfigError("instances must be a list of server instances")
+    action = _openvpn_pki_action(config)
+    stored_pki = (stored_config or {}).get("pki") if isinstance(stored_config, dict) else None
+
+    if action == "generate":
+        if stored_pki is not None:
+            raise OpenVPNConfigError('pki must be "keep" or "rotate" once the core exists')
+        pki = seal_pki(generate_openvpn_pki(), key_store)
+    elif action == "rotate":
+        pki = seal_pki(generate_openvpn_pki(), key_store)
+    else:
+        if not isinstance(stored_pki, dict):
+            raise OpenVPNConfigError('the core has no PKI to keep; use "rotate" to generate one')
+        pki = stored_pki
+    return {**config, "pki": pki}
 
 
 class CoreModification(NamedTuple):
@@ -154,6 +199,12 @@ class CoreOperation(BaseOperation):
         return RealityScanResult.model_validate(result)
 
     async def create_core(self, db: AsyncSession, new_core: CoreCreate, admin: AdminDetails) -> CoreResponse:
+        if new_core.type == CoreType.openvpn:
+            try:
+                key_store = OpenVPNKeyStore(await get_secret_key())
+                new_core.config = await _resolve_openvpn_config(new_core.config, None, key_store)
+            except Exception as e:
+                await self.raise_error(message=e, code=400, db=db)
         try:
             validated_core = core_manager.validate_core(
                 new_core.config,
@@ -205,11 +256,21 @@ class CoreOperation(BaseOperation):
         was_wg = bool(wg_core_interfaces(db_core))
         # What nodes run now, read before update_core replaces it.
         before = node_facing(await core_manager.get_core(db_core.id))
+        if modified_core.type == CoreType.openvpn:
+            try:
+                key_store = OpenVPNKeyStore(await get_secret_key())
+                modified_core.config = await _resolve_openvpn_config(modified_core.config, db_core.config, key_store)
+            except Exception as e:
+                await self.raise_error(message=e, code=400, db=db)
         try:
             validated_core = core_manager.validate_core(
                 modified_core.config,
-                modified_core.exclude_inbound_tags if modified_core.exclude_inbound_tags is not None else db_core.exclude_inbound_tags,
-                modified_core.fallbacks_inbound_tags if modified_core.fallbacks_inbound_tags is not None else db_core.fallbacks_inbound_tags,
+                modified_core.exclude_inbound_tags
+                if modified_core.exclude_inbound_tags is not None
+                else db_core.exclude_inbound_tags,
+                modified_core.fallbacks_inbound_tags
+                if modified_core.fallbacks_inbound_tags is not None
+                else db_core.fallbacks_inbound_tags,
                 modified_core.type,
             )
         except Exception as e:

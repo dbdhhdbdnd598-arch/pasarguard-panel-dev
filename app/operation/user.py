@@ -119,6 +119,7 @@ from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_
 from app.utils.jwt import create_subscription_token
 from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
+from app.utils.openvpn import prepare_openvpn_credentials
 from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
@@ -462,8 +463,10 @@ class UserOperation(BaseOperation):
         groups: list,
         proxy_settings: ProxyTable,
         *,
+        user_id: int | None = None,
         exclude_user_id: int | None = None,
         current_mtproto_secret: str | None = None,
+        current_openvpn_password: str | None = None,
     ) -> ProxyTable:
         try:
             proxy_settings = await prepare_wireguard_keys(
@@ -472,11 +475,19 @@ class UserOperation(BaseOperation):
                 groups,
                 exclude_user_id=exclude_user_id,
             )
-            return await prepare_mtproto_secret(
+            proxy_settings = await prepare_mtproto_secret(
                 db,
                 proxy_settings,
                 current_secret=current_mtproto_secret,
                 exclude_user_id=exclude_user_id,
+            )
+            return await prepare_openvpn_credentials(
+                db,
+                proxy_settings,
+                # A new user has no id yet; its username is assigned right after the row is inserted.
+                user_id=user_id or 0,
+                groups=groups,
+                current_password=current_openvpn_password,
             )
         except ValueError as exc:
             await self.raise_error(message=str(exc), code=400, db=db)
@@ -490,6 +501,7 @@ class UserOperation(BaseOperation):
             db,
             groups,
             ProxyTable.model_validate(build_revoked_proxy_settings(db_user)),
+            user_id=db_user.id,
             exclude_user_id=db_user.id,
         )
 
@@ -878,8 +890,10 @@ class UserOperation(BaseOperation):
             db,
             effective_groups,
             proxy_settings_to_prepare,
+            user_id=db_user.id,
             exclude_user_id=db_user.id,
             current_mtproto_secret=current_proxy_settings.mtproto.secret,
+            current_openvpn_password=current_proxy_settings.openvpn.password,
         )
         if modified_user.proxy_settings is not None or prepared_proxy_settings.dict() != current_proxy_settings_data:
             modified_user.proxy_settings = prepared_proxy_settings

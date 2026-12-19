@@ -20,6 +20,7 @@ from app.models.protocol import ProxyProtocol
 
 _ALL_PROXY_PROTOCOLS = frozenset(ProxyProtocol)
 _MTPROTO_HEX32_RE = re.compile(r"[0-9a-fA-F]{32}")
+_OPENVPN_USERNAME_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
 _UINT32_MAX = 4294967295
 
 
@@ -52,6 +53,39 @@ def _mtproto_proxy_kwargs(settings: object) -> dict[str, object]:
         "mtproto_user_ad_tag": _mtproto_hex32(settings.get("user_ad_tag")),
         "mtproto_max_tcp_conns": _mtproto_limit(settings.get("max_tcp_conns")),
         "mtproto_max_unique_ips": _mtproto_limit(settings.get("max_unique_ips")),
+    }
+
+
+def _openvpn_username(value: object) -> str | None:
+    # The node's own rule (backend/openvpn/user.go): 1..64 of [A-Za-z0-9_.@-].
+    if isinstance(value, str) and _OPENVPN_USERNAME_RE.fullmatch(value):
+        return value
+    return None
+
+
+def _openvpn_password(value: object) -> str | None:
+    if isinstance(value, str) and value and not any(char in value for char in "\r\n"):
+        return value
+    return None
+
+
+def _openvpn_proxy_kwargs(settings: object) -> dict[str, object]:
+    """Bridge kwargs for a user's stored OpenVPN credentials, or ``{}`` without a usable pair.
+
+    A user needs both a valid username and a password to be an OpenVPN user. The node skips (and logs)
+    a user that carries the OpenVPN proxy with an invalid pair, so such a user is sent without
+    ``proxies.open_vpn``; the limit falls back to unlimited instead of failing the whole user.
+    """
+    if not isinstance(settings, dict):
+        return {}
+    username = _openvpn_username(settings.get("username"))
+    password = _openvpn_password(settings.get("password"))
+    if username is None or password is None:
+        return {}
+    return {
+        "openvpn_username": username,
+        "openvpn_password": password,
+        "openvpn_max_concurrent_connections": _mtproto_limit(settings.get("max_concurrent_connections")),
     }
 
 
@@ -135,6 +169,8 @@ def _serialize_user_for_node(
         proxy_kwargs["masque_pass"] = user_settings.get("masque", {}).get("password")
     if ProxyProtocol.mtproto in allowed_protocols:
         proxy_kwargs.update(_mtproto_proxy_kwargs(user_settings.get("mtproto")))
+    if ProxyProtocol.openvpn in allowed_protocols:
+        proxy_kwargs.update(_openvpn_proxy_kwargs(user_settings.get("openvpn")))
 
     return create_user(
         str(id),

@@ -270,9 +270,19 @@ async def sync_user(db_user: User) -> None:
     asyncio.create_task(_dispatch_user_update(proto_user))
 
 
+def _removal_payload(user: UserNotificationResponse) -> ProtoUser:
+    settings = user.proxy_settings.dict()
+    # A response model leaves the OpenVPN password out of its dump; the node needs it to end a removed
+    # user's sessions. Settings without one (a stand-in, or a user with no OpenVPN access) are used as is.
+    openvpn_settings = getattr(user.proxy_settings, "openvpn", None)
+    password = getattr(openvpn_settings, "password", None)
+    if password is not None:
+        settings["openvpn"] = {**settings.get("openvpn", {}), "password": password}
+    return _serialize_user_for_node(user.id, settings)
+
+
 async def remove_user(user: UserNotificationResponse) -> None:
-    proto_user = _serialize_user_for_node(user.id, user.proxy_settings.dict())
-    asyncio.create_task(_dispatch_user_update(proto_user))
+    asyncio.create_task(_dispatch_user_update(_removal_payload(user)))
 
 
 async def remove_user_awaited(user: UserNotificationResponse) -> None:
@@ -282,8 +292,7 @@ async def remove_user_awaited(user: UserNotificationResponse) -> None:
     dispatch so callers can be sure the node update completed (or raised)
     before committing the corresponding database deletion.
     """
-    proto_user = _serialize_user_for_node(user.id, user.proxy_settings.dict())
-    await _dispatch_user_update(proto_user)
+    await _dispatch_user_update(_removal_payload(user))
 
 
 async def remove_users(users: list[User], *, await_dispatch: bool = False) -> None:
