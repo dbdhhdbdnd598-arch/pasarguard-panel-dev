@@ -7,7 +7,7 @@ import { useActiveNextPlanById, useGetCurrentAdmin, useRemoveUserById, useResetU
 import { useQueryClient } from '@tanstack/react-query'
 import { Cat, Check, Copy, EllipsisVertical, Fingerprint, GlobeLock, Hash, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
 import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
-import { Code } from 'lucide-react'
+import { Code, Download } from 'lucide-react'
 import { FC, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -25,7 +25,7 @@ import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { invalidateUserMetricsQueries, removeUserFromUsersCache, upsertUserInUsersCache } from '@/utils/usersCache'
-import { buildSubscriptionFormatUrl, fetchSubscriptionBlobFromUrl, fetchUserSubscriptionContent, resolveSubscriptionPublicUrl, type SubscriptionContentFormat } from '@/utils/subscription-config'
+import { buildOpenVpnDownloadFileName, buildSubscriptionFormatUrl, canDownloadOpenVpnConfig, fetchSubscriptionBlobFromUrl, fetchUserOpenVpnConfig, fetchUserSubscriptionContent, resolveSubscriptionPublicUrl, type SubscriptionContentFormat } from '@/utils/subscription-config'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 
 type ActionButtonsProps = {
@@ -309,6 +309,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   }, [])
 
   const subscriptionPublicUrl = useMemo(() => resolveSubscriptionPublicUrl(user.subscription_url), [user.subscription_url])
+  const hasOpenVpnConfig = canDownloadOpenVpnConfig(user)
 
   const subscribeLinks = useMemo<SubscribeLink[]>(() => {
     if (!user.subscription_url) return []
@@ -566,6 +567,24 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     }
   }
 
+  // Served to the signed-in admin, not through the public subscription link: the archive holds the user's password.
+  const handleOpenVpnDownload = async () => {
+    try {
+      const blob = await fetchUserOpenVpnConfig(user.id)
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = buildOpenVpnDownloadFileName(user.username)
+      document.body.appendChild(a)
+      a.click()
+      window.URL.revokeObjectURL(url)
+      document.body.removeChild(a)
+      toast.success(t('usersTable.downloadStarted', { defaultValue: 'Download started' }))
+    } catch {
+      toast.error(t('downloadFailed', { defaultValue: 'Failed to download config' }))
+    }
+  }
+
   return (
     <>
       {renderActions && (
@@ -604,6 +623,12 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
                       {item.protocol}
                     </DropdownMenuItem>
                   ))}
+                  {hasOpenVpnConfig && (
+                    <DropdownMenuItem onClick={handleOpenVpnDownload}>
+                      <Download className="mr-2 h-4 w-4" />
+                      {t('usersTable.downloadOpenVpn', { defaultValue: 'Download OpenVPN (.zip)' })}
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
               <TooltipContent>{copied ? t('usersTable.copied') : t('usersTable.copyConfigs')}</TooltipContent>
