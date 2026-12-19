@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import secrets
@@ -245,14 +246,18 @@ class ProxyTableResponse(ProxyTable):
 
 
 def settings_json_with_credentials(proxy_settings) -> str:
-    """``model_dump_json()`` of the proxy settings, followed by the OpenVPN password when it is carried.
+    """A digest standing in for ``model_dump_json()`` of the proxy settings, with the OpenVPN password.
 
-    For cache keys, which must change whenever a credential changes. Uses only what every settings
-    object provides (``model_dump_json``); the password is appended because a response model leaves it
-    out of that dump. Nothing here is parsed, so the dump need not be JSON.
+    For cache keys, which must change whenever a credential changes. Uses only what every settings object
+    provides (``model_dump_json``); the password is folded in because a response model leaves it out of
+    that dump. The dump holds every protocol's credential in clear, so only its SHA-256 leaves this
+    function and no plaintext credential is ever part of a cache key.
     """
     password = getattr(getattr(proxy_settings, "openvpn", None), "password", None)
-    return f"{proxy_settings.model_dump_json()}|openvpn:{password}"
+    # NUL separates the two parts: it is in neither JSON text nor a password, so no two pairs of values
+    # can be read as the same material.
+    material = proxy_settings.model_dump_json() + "\x00" + (password or "")
+    return hashlib.sha256(material.encode()).hexdigest()
 
 
 def settings_with_credentials(proxy_settings) -> dict:

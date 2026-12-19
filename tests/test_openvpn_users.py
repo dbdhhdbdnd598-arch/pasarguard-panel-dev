@@ -1,6 +1,7 @@
 """OpenVPN users: how credentials are issued and reach the node, and the concurrent-connection limit."""
 
 import asyncio
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -8,7 +9,15 @@ import pytest
 
 from app.db.models import CoreType
 from app.models.protocol import ProxyProtocol
-from app.models.proxy import OpenVPNSettings, ProxyTable
+from app.models.proxy import (
+    HysteriaSettings,
+    OpenVPNSettings,
+    OpenVPNSettingsResponse,
+    ProxyTable,
+    ProxyTableResponse,
+    ShadowsocksSettings,
+    settings_json_with_credentials,
+)
 from app.node import user as node_user_module
 from app.utils.openvpn import prepare_openvpn_credentials, username_for_user
 
@@ -292,3 +301,72 @@ class TestRemovalPayloadCarriesTheCredentials:
 
 async def _done() -> None:
     return None
+
+
+class TestSubscriptionCacheKey:
+    """The subscription cache is keyed on a digest of the credentials, never on the credentials themselves."""
+
+    def _key_material(self, password: str | None) -> str:
+        settings = ProxyTable(openvpn=OpenVPNSettings(username="pg-7", password=password))
+        return settings_json_with_credentials(settings)
+
+    def test_the_key_is_a_digest_and_holds_no_credential(self):
+        material = self._key_material("a-password-nobody-should-see")
+
+        assert re.fullmatch(r"[0-9a-f]{64}", material), material
+        for secret in ("a-password-nobody-should-see", "pg-7"):
+            assert secret not in material
+
+    def test_other_protocols_secrets_are_digest_too(self):
+        settings = ProxyTable(
+            shadowsocks=ShadowsocksSettings(password="ss-password-0123456789", method="aes-128-gcm"),
+            hysteria=HysteriaSettings(auth="hysteria-auth"),
+        )
+
+        material = settings_json_with_credentials(settings)
+
+        assert "ss-password-0123456789" not in material
+        assert "hysteria-auth" not in material
+
+    def test_a_rotated_password_changes_the_key(self):
+        assert self._key_material("first-password") != self._key_material("second-password")
+
+    def test_the_key_is_stable_for_the_same_settings(self):
+        settings = ProxyTable(openvpn=OpenVPNSettings(username="pg-7", password="same-password"))
+
+        assert settings_json_with_credentials(settings) == settings_json_with_credentials(settings)
+
+    def test_equal_settings_give_equal_keys(self):
+        first = ProxyTable(openvpn=OpenVPNSettings(username="pg-7", password="one"))
+        second = ProxyTable.model_validate(first.model_dump())
+
+        assert settings_json_with_credentials(first) == settings_json_with_credentials(second)
+
+    def test_a_response_model_and_the_full_model_disagree_only_on_the_password(self):
+        """The cache is read through the public dump, which leaves the password out. A key built from it
+        must still differ from the full model's, or a rotated password would keep serving the old archive."""
+        full = ProxyTable(openvpn=OpenVPNSettings(username="pg-7", password="one"))
+        # What the API answers: the same settings with the password left out of the dump.
+        public = ProxyTableResponse(openvpn=OpenVPNSettingsResponse(username="pg-7", password="one"))
+        assert "one" not in public.model_dump_json()
+
+        assert settings_json_with_credentials(public) != settings_json_with_credentials(full)
+
+    def test_an_object_without_the_openvpn_attribute_is_keyed_on_its_dump(self):
+        settings = SimpleNamespace(model_dump_json=lambda: '{"vless": {}}')
+
+        assert settings_json_with_credentials(settings) == settings_json_with_credentials(settings)
+
+
+def test_the_subscription_cache_key_carries_no_plaintext_password():
+    from app.subscription.config_cache import make_sub_config_key
+
+    settings = ProxyTable(openvpn=OpenVPNSettings(username="pg-7", password="plaintext-in-the-key"))
+    user = SimpleNamespace(
+        id=7, expire=None, status="active", data_limit=None, inbounds=["ovpn-udp"], proxy_settings=settings, admin=None
+    )
+
+    key = make_sub_config_key(user, "openvpn", False, False)
+
+    assert "plaintext-in-the-key" not in repr(key)
+    assert key[-1] == settings_json_with_credentials(settings)

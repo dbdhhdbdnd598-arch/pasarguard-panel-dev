@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import zipfile
 
 import pytest
@@ -155,13 +156,14 @@ class TestPKIEndpoint:
 
     def test_needs_the_core_update_permission(self, access_token, core):
         limited = create_admin(access_token, role_id=OPERATOR_ROLE_ID)
+        before = _stored_pki(core["id"])
         try:
             token = client.post(
                 "/api/admin/token",
                 data={"username": limited["username"], "password": limited["password"], "grant_type": "password"},
             ).json()["access_token"]
             assert _post(token, f"/api/core/{core['id']}/openvpn/pki").status_code == status.HTTP_403_FORBIDDEN
-            assert _stored_pki(core["id"])["server_key"] == core["config"]["pki"]["server_key"]
+            assert _stored_pki(core["id"]) == before
         finally:
             client.delete(f"/api/admin/{limited['username']}", headers=auth_headers(access_token))
 
@@ -290,16 +292,97 @@ def _role_token(access_token: str, permissions: dict) -> tuple[str, int, str]:
 def test_an_admin_without_the_permission_gets_403(access_token, core, user_with_access, method, path, permissions):
     user = user_with_access
     token, role_id, _ = _role_token(access_token, permissions)
+    before = _stored_pki(core["id"])
     try:
         # None of these roles has users.read, so its scope is unrestricted and the user is found;
         # what refuses the request is the route's permission check.
         response = client.request(method, path.format(core=core["id"], user=user["id"]), headers=auth_headers(token))
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
         assert _stored_settings(user["id"])["password"] not in response.text
-        # A refused rotation leaves the PKI as it was.
-        assert _stored_pki(core["id"])["server_key"] == core["config"]["pki"]["server_key"]
+        # A refused rotation leaves the whole stored PKI as it was.
+        assert _stored_pki(core["id"]) == before
     finally:
         client.delete(f"/api/admin-role/{role_id}", headers=auth_headers(access_token))
+
+
+class TestGenericCoreEndpointsHideTheServerKey:
+    """The generic core endpoints return the whole stored config. For an OpenVPN core that config holds the
+    sealed server key, and no endpoint may return a private key in any form, sealed or not."""
+
+    ENDPOINTS = ("create", "get", "list", "modify")
+
+    def _call(self, access_token: str, endpoint: str, core: dict):
+        if endpoint == "create":
+            response = client.post(
+                "/api/core",
+                headers=auth_headers(access_token),
+                json={
+                    "name": unique_name("openvpn"),
+                    "type": "openvpn",
+                    "config": {
+                        "instances": [{"tag": TAG, "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"}],
+                        "pki": "generate",
+                    },
+                },
+            )
+            assert response.status_code == status.HTTP_201_CREATED, response.text
+            return response
+        if endpoint == "get":
+            return _get(access_token, f"/api/core/{core['id']}")
+        if endpoint == "list":
+            return _get(access_token, "/api/cores")
+        return client.put(
+            f"/api/core/{core['id']}?restart_nodes=false",
+            headers=auth_headers(access_token),
+            json={
+                "name": core["name"],
+                "type": "openvpn",
+                "config": dict(core["config"], pki="keep"),
+                "exclude_inbound_tags": [],
+                "fallbacks_inbound_tags": [],
+            },
+        )
+
+    @pytest.mark.parametrize("endpoint", ENDPOINTS)
+    def test_no_generic_core_response_carries_the_server_key(self, access_token, core, endpoint):
+        if endpoint == "create":
+            created = None
+            try:
+                created = self._call(access_token, "create", core).json()
+                bodies = [created]
+            finally:
+                if created:
+                    delete_core(access_token, created["id"])
+        else:
+            bodies = [self._call(access_token, endpoint, core).json()]
+
+        if endpoint == "list":
+            bodies = [item for item in bodies[0]["cores"] if item["id"] == core["id"]]
+            assert len(bodies) == 1
+
+        for body in bodies:
+            assert body["type"] == "openvpn", body
+            pki = body["config"]["pki"]
+            assert "server_key" not in pki, pki.keys()
+            assert set(pki) == {"ca_cert", "server_cert", "tls_crypt_key"}
+            assert "sealed:" not in json.dumps(body)
+            assert "PRIVATE KEY" not in json.dumps(body)
+
+    def test_the_public_pieces_are_still_there_and_match_the_dedicated_endpoint(self, access_token, core):
+        generic = _get(access_token, f"/api/core/{core['id']}").json()["config"]["pki"]
+        dedicated = _get(access_token, f"/api/core/{core['id']}/openvpn").json()["pki"]
+
+        assert generic == dedicated
+
+    def test_the_stored_key_is_untouched_so_the_node_can_still_be_started(self, access_token, core):
+        before = _stored_pki(core["id"])
+
+        _call_response = self._call(access_token, "modify", core)
+        assert _call_response.status_code == status.HTTP_200_OK, _call_response.text
+
+        after = _stored_pki(core["id"])
+        assert after["server_key"].startswith("sealed:")
+        assert after["server_key"] == before["server_key"]
 
 
 def test_an_admin_with_the_permissions_is_allowed(access_token, core, user_with_access):

@@ -1,13 +1,18 @@
 """OpenVPN users through the API: credentials are issued, never returned, rotate on revoke, and reach the node."""
 
 import asyncio
+import io
 import json
+import logging
 import re
+import traceback
+import zipfile
 
 import pytest
 from fastapi import status
 
 from app.db.models import User
+from app.node.sync import sync_users
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,
@@ -73,10 +78,11 @@ def test_a_core_is_created_with_a_pki_and_the_response_holds_no_private_key(acce
     core = _create_openvpn_core(access_token)
     try:
         pki = core["config"]["pki"]
-        assert set(pki) == {"ca_cert", "server_cert", "server_key", "tls_crypt_key"}
+        # The response carries the public pieces only: the sealed server key is not returned in any form.
+        assert set(pki) == {"ca_cert", "server_cert", "tls_crypt_key"}
         assert pki["ca_cert"].startswith("-----BEGIN CERTIFICATE-----")
         assert "PRIVATE KEY" not in json.dumps(core)
-        assert pki["server_key"].startswith("sealed:")
+        assert "sealed:" not in json.dumps(core)
     finally:
         delete_core(access_token, core["id"])
 
@@ -109,7 +115,7 @@ def test_a_core_without_a_pki_gets_one_generated(access_token):
         type="openvpn",
     )
     try:
-        assert set(core["config"]["pki"]) == {"ca_cert", "server_cert", "server_key", "tls_crypt_key"}
+        assert set(core["config"]["pki"]) == {"ca_cert", "server_cert", "tls_crypt_key"}
     finally:
         delete_core(access_token, core["id"])
 
@@ -434,3 +440,159 @@ def test_users_created_in_bulk_from_a_template_each_get_their_own_username(acces
         for row_id, _ in rows:
             client.delete(f"/api/user/by-id/{row_id}", headers=auth_headers(access_token))
         _delete_template(access_token, template["id"])
+
+
+# Third-party loggers that print SQL and its bound parameters when SQL echo is switched on
+# (ECHO_SQL_QUERIES). That mode predates OpenVPN and writes every protocol's credentials, so it is a
+# separate concern from what the panel's own statements log.
+_SQL_ECHO_LOGGERS = ("sqlalchemy", "aiosqlite", "asyncio", "aiocache")
+
+
+class _EveryAppLogLine(logging.Handler):
+    """Every record the panel's own code logs while attached, at every level."""
+
+    def __init__(self):
+        super().__init__(level=logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name.startswith(_SQL_ECHO_LOGGERS):
+            return
+        self.records.append(record)
+
+    def text(self) -> str:
+        lines = [record.getMessage() for record in self.records]
+        for record in self.records:
+            if record.exc_info:
+                lines.extend(traceback.format_exception(*record.exc_info))
+        return "\n".join(lines)
+
+
+@pytest.fixture
+def every_log_line():
+    handler = _EveryAppLogLine()
+    root = logging.getLogger()
+    # A record is dropped by a logger's level before it reaches any handler, so every logger is opened to DEBUG.
+    saved_levels = [
+        (logger, logger.level)
+        for logger in logging.Logger.manager.loggerDict.values()
+        if isinstance(logger, logging.Logger)
+    ]
+    saved_root_level = root.level
+    for logger, _ in saved_levels:
+        logger.setLevel(logging.DEBUG)
+    root.setLevel(logging.DEBUG)
+    root.addHandler(handler)
+    try:
+        yield handler
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(saved_root_level)
+        for logger, level in saved_levels:
+            logger.setLevel(level)
+
+
+def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, every_log_line, monkeypatch):
+    """Creating a user, rotating the password, syncing the user to a node and serving the .ovpn all handle
+    the credential in clear. None of them may write it, or the sealed server key, to a log."""
+    from app.nats.proto_utils import serialize_proto_messages
+    from app.node import node_manager
+
+    dispatched: list[list[str]] = []
+
+    async def _record_dispatch(users):
+        # What the NATS dispatcher does with a batch: turn it into the dicts that are published.
+        dispatched.append(serialize_proto_messages(users))
+
+    monkeypatch.setattr(node_manager, "_update_users", _record_dispatch)
+
+    core = _create_openvpn_core(access_token)
+    headers = auth_headers(access_token)
+    host = client.post(
+        "/api/host",
+        headers=headers,
+        json={
+            "remark": unique_name("ovpn_host"),
+            "address": ["vpn.example.net"],
+            "port": 1194,
+            "inbound_tag": TAG,
+            "priority": 1,
+        },
+    )
+    assert host.status_code == status.HTTP_201_CREATED, host.text
+    group = create_group(access_token, inbound_tags=[TAG])
+    user = create_user(
+        access_token,
+        group_ids=[group["id"]],
+        payload={"proxy_settings": {"openvpn": {"password": "first-password-9x!"}}},
+    )
+    try:
+        first = _stored_settings(user["id"])["password"]
+        assert first == "first-password-9x!"
+
+        # Rotate the password, both ways the panel lets an admin do it.
+        rotated = client.put(
+            f"/api/user/by-id/{user['id']}",
+            headers=headers,
+            json={"proxy_settings": {"openvpn": {"password": "second-password-7y!"}}},
+        )
+        assert rotated.status_code == status.HTTP_200_OK, rotated.text
+        second = _stored_settings(user["id"])["password"]
+        assert second == "second-password-7y!"
+        revoked = client.post(f"/api/user/by-id/{user['id']}/revoke_sub", headers=headers)
+        assert revoked.status_code == status.HTTP_200_OK, revoked.text
+        third = _stored_settings(user["id"])["password"]
+        assert third not in (first, second)
+
+        # Sync the user to a node, down the path a real deployment takes.
+        async def _sync():
+            async with TestSession() as session:
+                db_user = await session.get(User, user["id"])
+                await sync_users([db_user], await_dispatch=True)
+
+        asyncio.run(_sync())
+        assert len(dispatched) == 1, "the sync must reach the node dispatch"
+
+        # Serve the .ovpn both ways: by subscription token and to the admin.
+        by_token = client.get(f"{user['subscription_url']}/openvpn")
+        assert by_token.status_code == status.HTTP_200_OK and by_token.content[:2] == b"PK", by_token.text
+        to_admin = client.get(f"/api/user/by-id/{user['id']}/openvpn", headers=headers)
+        assert to_admin.status_code == status.HTTP_200_OK and to_admin.content[:2] == b"PK", to_admin.text
+        with zipfile.ZipFile(io.BytesIO(by_token.content)) as archive:
+            auth_file = archive.read("openvpn-udp.auth.txt")
+        assert auth_file == f"pg-{user['id']}\n{third}\n".encode(), (
+            "the archive must carry the current password, or the test proves nothing"
+        )
+
+        # Read and rotate the PKI, the path the sealed key takes.
+        sealed = _stored_server_key(core["id"])
+        assert sealed.startswith("sealed:")
+        assert client.get(f"/api/core/{core['id']}/openvpn", headers=headers).status_code == status.HTTP_200_OK
+        assert client.post(f"/api/core/{core['id']}/openvpn/pki", headers=headers).status_code == status.HTTP_200_OK
+        sealed_after = _stored_server_key(core["id"])
+        assert sealed_after.startswith("sealed:") and sealed_after != sealed
+
+        log_text = every_log_line.text()
+        assert len(every_log_line.records) > 10, "the handler must be seeing the app's log lines"
+        for secret in (first, second, third, sealed, sealed_after):
+            assert secret not in log_text, f"a credential reached a log line: {secret[:12]}..."
+        # The other secrets these requests carry are held to the same standard.
+        assert "first-password-9x!" not in log_text and "second-password-7y!" not in log_text
+    finally:
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        client.delete(f"/api/host/{host.json()['id']}", headers=headers)
+        delete_core(access_token, core["id"])
+
+
+def _stored_server_key(core_id: int) -> str:
+    from sqlalchemy import select
+
+    from app.db.models import CoreConfig
+
+    async def _read() -> str:
+        async with TestSession() as session:
+            row = (await session.execute(select(CoreConfig).where(CoreConfig.id == core_id))).scalar_one()
+            return row.config["pki"]["server_key"]
+
+    return asyncio.run(_read())
