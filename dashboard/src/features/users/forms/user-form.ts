@@ -53,6 +53,22 @@ export const mtprotoSettingsSchema = z.object({
   max_tcp_conns: mtprotoLimitSchema.optional(),
   max_unique_ips: mtprotoLimitSchema.optional(),
 })
+// The panel names the user (pg-<id>), so the form only carries the password and the limit. An empty password keeps
+// the stored one (a new user gets a generated one). The limit is the backend's: 0 means unlimited.
+export const openVpnSettingsSchema = z.object({
+  password: z
+    .string()
+    .max(256, 'userDialog.proxySettings.openvpnPasswordInvalid')
+    .regex(/^[^\r\n]*$/, 'userDialog.proxySettings.openvpnPasswordInvalid')
+    .nullable()
+    .optional(),
+  max_concurrent_connections: z
+    .number({ invalid_type_error: 'userDialog.proxySettings.openvpnLimitInvalid', required_error: 'userDialog.proxySettings.openvpnLimitInvalid' })
+    .int('userDialog.proxySettings.openvpnLimitInvalid')
+    .min(0, 'userDialog.proxySettings.openvpnLimitInvalid')
+    .max(MTPROTO_LIMIT_MAX, 'userDialog.proxySettings.openvpnLimitInvalid')
+    .optional(),
+})
 export const proxyTableInputSchema = z.object({
   vmess: vMessSettingsSchema.optional(),
   vless: vlessSettingsSchema.optional(),
@@ -62,6 +78,7 @@ export const proxyTableInputSchema = z.object({
   hysteria: hysteriaSettingsSchema.optional(),
   masque: masqueSettingsSchema.optional(),
   mtproto: mtprotoSettingsSchema.optional(),
+  openvpn: openVpnSettingsSchema.optional(),
 })
 
 export const userStatusCreateEnum = z.enum(['active', 'on_hold'])
