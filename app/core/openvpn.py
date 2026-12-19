@@ -520,11 +520,3 @@ def node_config(core: OpenVPNConfig, key_store: OpenVPNKeyStore) -> str:
     config = dict(core)
     config["pki"] = {**config["pki"], "server_key": key_store.open(config["pki"]["server_key"])}
     return json.dumps(config)
-    """The config string the node is started with: the stored one, with the server key opened.
-
-    The node needs the key as a PEM block to embed in its server config; this is the only place the
-    sealed key is opened, and the result goes to the node and nowhere else.
-    """
-    config = dict(core)
-    config["pki"] = {**config["pki"], "server_key": key_store.open(config["pki"]["server_key"])}
-    return json.dumps(config)
