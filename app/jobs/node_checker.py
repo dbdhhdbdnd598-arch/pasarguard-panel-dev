@@ -35,6 +35,8 @@ _VERSION_REFRESH_INTERVAL = 300.0
 _version_refresh_deadlines: dict[int, float] = {}
 _CORE_STARTING_GRACE = 60.0
 _core_starting_since: dict[int, tuple[PasarGuardNode, float]] = {}
+# Reading the bridge's health flag is a memory read behind a lock, never a request to the node.
+_HEALTH_READ_TIMEOUT = 10.0
 
 
 @dataclass
@@ -114,11 +116,28 @@ def _in_probe_backoff(db_node: Node, node: PasarGuardNode) -> bool:
     return time.monotonic() < backoff.next_probe_at
 
 
+async def _read_health(node: PasarGuardNode, node_name: str) -> Health | None:
+    """The node's state as the bridge holds it, or None if the read did not finish in time.
+
+    This is a memory read behind the node's own lock, not a request to the node:
+    a slow read says nothing about the node, and must not hold up its check.
+    """
+    try:
+        return await asyncio.wait_for(node.get_health(), timeout=_HEALTH_READ_TIMEOUT)
+    except Exception as exc:
+        logger.debug("[%s] Node health could not be read: %s", node_name, exc)
+        return None
+
+
 async def _record_probe(db_node: Node, node: PasarGuardNode, probed: Health, attempt: _ProbeAttempt) -> None:
     # Only nodes already reported as error back off, so the failure threshold
     # before that still counts consecutive runs. A failed probe can still end
     # healthy when the same run repaired the node.
-    if probed is Health.HEALTHY or db_node.status != NodeStatus.error or await node.get_health() is Health.HEALTHY:
+    if (
+        probed is Health.HEALTHY
+        or db_node.status != NodeStatus.error
+        or await _read_health(node, db_node.name) is Health.HEALTHY
+    ):
         _probe_backoffs.pop(db_node.id, None)
         return
     leader = _owns_health_checks()
@@ -170,7 +189,8 @@ def _accept_health(db_node: Node, node: PasarGuardNode, health: Health) -> bool:
 
 async def _set_node_health(node: PasarGuardNode, health: Health, node_name: str) -> None:
     try:
-        if await node.get_health() != health:
+        # An unreadable state is left alone: the next probe that can read it writes it.
+        if (current := await _read_health(node, node_name)) is not None and current != health:
             await node.set_health(health)
     except Exception:
         # A failed local-state write must never turn a failed probe into success.
@@ -251,13 +271,17 @@ async def _core_still_stopped_after_grace(db_node: Node, node: PasarGuardNode, t
 
 async def verify_node_backend_health(
     node: PasarGuardNode, node_name: str, timeout: int | None = None
-) -> tuple[Health, int | None, str | None]:
+) -> tuple[Health | None, int | None, str | None]:
     """
     Verify node health by checking backend stats.
     Returns (health, error_code, error_message) - error_code and error_message are None if no error occurred.
+    The health is None when the node's own state could not be read in time: the node
+    was not asked anything, so this says nothing about it and must not count as a failure.
     """
+    current_health = await _read_health(node, node_name)
+    if current_health is None:
+        return None, None, None
     try:
-        current_health = await asyncio.wait_for(node.get_health(), timeout=10)
         if current_health in (Health.NOT_CONNECTED, Health.INVALID):
             return current_health, None, None
         await node.get_backend_stats(timeout=timeout)
@@ -286,11 +310,11 @@ async def process_node_health_check(db_node: Node, node: PasarGuardNode):
 
     attempt = _ProbeAttempt()
     probed = await _check_node(db_node, node, attempt)
-    if probed is not Health.INVALID:
+    if probed is not None and probed is not Health.INVALID:
         await _record_probe(db_node, node, probed, attempt)
 
 
-async def _check_node(db_node: Node, node: PasarGuardNode, attempt: _ProbeAttempt) -> Health:
+async def _check_node(db_node: Node, node: PasarGuardNode, attempt: _ProbeAttempt) -> Health | None:
     async with NODE_CHECK_SEM:
         attempt.started = time.monotonic()
         try:
@@ -304,6 +328,10 @@ async def _check_node(db_node: Node, node: PasarGuardNode, attempt: _ProbeAttemp
         except Exception:
             _health_streaks.pop(db_node.id, None)
             raise
+        if health is None:
+            # The node's state could not be read, so it was never probed: keep the
+            # streak as it is and try again on the next run.
+            return None
         # A code above 0 is a reply from the node; the bridge uses 0 and below when none came.
         attempt.unanswered = health is Health.BROKEN and (error_code is None or error_code <= 0)
         if health is Health.BROKEN and is_core_starting_error(error_code, error_message):
