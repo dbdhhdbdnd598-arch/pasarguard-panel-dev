@@ -78,6 +78,12 @@ client_config = {
         "as_base64": False,
         "extension": ".json",
     },
+    ConfigFormat.openvpn: {
+        "config_format": "openvpn",
+        "media_type": "application/zip",
+        "as_base64": False,
+        "extension": ".zip",
+    },
     ConfigFormat.wireguard: {
         "config_format": "wireguard",
         "media_type": "application/zip",

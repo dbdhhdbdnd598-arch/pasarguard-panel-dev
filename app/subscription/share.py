@@ -10,6 +10,7 @@ from app.core.host_preferences import has_custom_order, personalize_hosts
 from app.core.hosts import host_manager
 from app.db.crud.wireguard import pick_peer_ip_for_inbound
 from app.db.models import UserStatus
+from app.models.proxy import settings_with_credentials
 from app.models.status_emojis import STATUS_EMOJIS
 from app.models.subscription import SubscriptionInboundData
 from app.models.user import UsersResponseWithInbounds
@@ -27,6 +28,7 @@ from app.utils.system import readable_size
 from . import (
     ClashConfiguration,
     ClashMetaConfiguration,
+    OpenVPNConfiguration,
     OutlineConfiguration,
     SingBoxConfiguration,
     StandardLinks,
@@ -60,6 +62,7 @@ def _build_subscription_config(
     | ClashMetaConfiguration
     | OutlineConfiguration
     | WireGuardConfiguration
+    | OpenVPNConfiguration
     | None
 ):
     common_kwargs = {
@@ -90,6 +93,8 @@ def _build_subscription_config(
         return OutlineConfiguration()
     if config_format == "wireguard":
         return WireGuardConfiguration()
+    if config_format == "openvpn":
+        return OpenVPNConfiguration()
     if config_format == "xray":
         return XrayConfiguration(
             xray_template_content=client_templates["XRAY_SUBSCRIPTION_TEMPLATE"],
@@ -105,6 +110,7 @@ async def generate_subscription(
     randomize_order: bool = False,
 ) -> str | bytes:
     cache_key = make_sub_config_key(user, config_format, as_base64, randomize_order)
+
     async def render() -> str | bytes:
         client_templates = await subscription_client_templates()
         xray_template_overrides = await subscription_xray_templates() if config_format == "xray" else None
@@ -148,7 +154,7 @@ def inject_body_placement(conf: str | bytes, lines: list[str], placement: str, a
     if as_base64:
         try:
             decoded = base64.b64decode(conf).decode()
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             return conf
         merged = f"{block}\n{decoded}" if placement == "body_start" else f"{decoded}\n{block}"
         return base64.b64encode(merged.encode()).decode()
@@ -469,7 +475,8 @@ async def process_inbounds_and_tags(
     custom_variables: list | tuple | None = None,
     external_links: list[str] | None = None,
 ) -> str | bytes:
-    proxy_settings = user.proxy_settings.dict()
+    # With every credential: this dict only feeds the format builders and is never sent as it is.
+    proxy_settings = settings_with_credentials(user.proxy_settings)
     proxy_settings["_user_id"] = user.id
     hosts = await filter_hosts(list((await host_manager.get_hosts()).values()), user.status)
     host_preferences = getattr(getattr(user, "admin", None), "host_preferences", None)

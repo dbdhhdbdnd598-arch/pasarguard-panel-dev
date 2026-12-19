@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_object_session
 
 from app.db import GetDB
 from app.db.models import Admin, AdminRole, AdminStatus, User
+from app.models.proxy import settings_with_credentials
 from app.models.user import UserNotificationResponse
 from app.nats.node_rpc import encode_node_command, node_nats_client
 from app.nats.proto_utils import serialize_proto_message, serialize_proto_messages
@@ -271,14 +272,7 @@ async def sync_user(db_user: User) -> None:
 
 
 def _removal_payload(user: UserNotificationResponse) -> ProtoUser:
-    settings = user.proxy_settings.dict()
-    # A response model leaves the OpenVPN password out of its dump; the node needs it to end a removed
-    # user's sessions. Settings without one (a stand-in, or a user with no OpenVPN access) are used as is.
-    openvpn_settings = getattr(user.proxy_settings, "openvpn", None)
-    password = getattr(openvpn_settings, "password", None)
-    if password is not None:
-        settings["openvpn"] = {**settings.get("openvpn", {}), "password": password}
-    return _serialize_user_for_node(user.id, settings)
+    return _serialize_user_for_node(user.id, settings_with_credentials(user.proxy_settings))
 
 
 async def remove_user(user: UserNotificationResponse) -> None:

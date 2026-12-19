@@ -238,13 +238,33 @@ class OpenVPNSettingsResponse(OpenVPNSettings):
 class ProxyTableResponse(ProxyTable):
     """``ProxyTable`` as returned by the API. It differs in one way: the OpenVPN password is left out of
     every dump, so it reaches a user only through their own .ovpn. Code that must send a user's
-    credentials to a node reads them with ``node_settings`` instead of the public dump.
+    credentials to a node reads them with ``settings_with_credentials`` instead of the public dump.
     """
 
     openvpn: OpenVPNSettingsResponse = Field(default_factory=OpenVPNSettingsResponse)
 
-    def node_settings(self) -> dict:
-        """The settings with every credential, for the node sync. Not for a response."""
-        dumped = self.dict()
-        dumped["openvpn"]["password"] = self.openvpn.password
-        return dumped
+
+def settings_json_with_credentials(proxy_settings) -> str:
+    """``model_dump_json()`` of the proxy settings, followed by the OpenVPN password when it is carried.
+
+    For cache keys, which must change whenever a credential changes. Uses only what every settings
+    object provides (``model_dump_json``); the password is appended because a response model leaves it
+    out of that dump. Nothing here is parsed, so the dump need not be JSON.
+    """
+    password = getattr(getattr(proxy_settings, "openvpn", None), "password", None)
+    return f"{proxy_settings.model_dump_json()}|openvpn:{password}"
+
+
+def settings_with_credentials(proxy_settings) -> dict:
+    """The proxy settings as a plain dict, with the OpenVPN password when the object carries one.
+
+    Everything that builds a node payload or a subscription from a user reads its credentials through
+    this: a response model keeps the OpenVPN password out of its dump, and the credentials are needed
+    to end a removed user's sessions and to render a user's own .ovpn. An object without the attribute
+    (a stand-in, or a user with no OpenVPN access) is dumped as it is.
+    """
+    settings = proxy_settings.dict()
+    password = getattr(getattr(proxy_settings, "openvpn", None), "password", None)
+    if password is not None:
+        settings["openvpn"] = {**(settings.get("openvpn") or {}), "password": password}
+    return settings
