@@ -4,8 +4,8 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
-HEAD = "24b15fc6d09a"
 HOST_PREFERENCES_REVISION = "371e11d28367"
 LEGACY_REVISION = "pengu_0003"
 
@@ -15,6 +15,12 @@ def _alembic_config() -> Config:
     cfg.set_main_option("script_location", str(Path("app/db/migrations").resolve()))
     cfg.set_main_option("path_separator", "os")
     return cfg
+
+
+# The chain is linear, so it has exactly one head, whatever the latest migration is.
+_HEADS = ScriptDirectory.from_config(_alembic_config()).get_heads()
+assert len(_HEADS) == 1, _HEADS
+HEAD = _HEADS[0]
 
 
 def _create_minimal_pre_dev_schema(conn: sa.Connection) -> None:
