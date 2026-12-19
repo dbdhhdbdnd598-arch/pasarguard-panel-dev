@@ -15,6 +15,29 @@
 
 ---
 
+## This repository
+
+The `dev` branch of PasarGuard with two additions: per-admin **My Hosts** and **Subscription pages**, plus the
+Telegram proxy (MTProto) that the `dev` branch brings. Everything here is public: the code, the Docker image and
+the install scripts. No account, token or sign-in is needed.
+
+**Panel** (asks for SSL and the database, like the official installer):
+
+```bash
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-panel.sh)"
+```
+
+**Node** (prints one line to paste into the panel under *Nodes › Create Node*):
+
+```bash
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-node.sh)"
+```
+
+Docker images: `ghcr.io/dbdhhdbdnd598-arch/pasarguard-panel-dev:dev` and `ghcr.io/dbdhhdbdnd598-arch/pasarguard-node-dev:dev`.
+The scripts live in the [node repository](https://github.com/dbdhhdbdnd598-arch/pasarguard-node-dev).
+
+---
+
 <br/>
 <p align="center">
     <a href="https://github.com/PasarGuard/panel/actions/workflows/build.yml" target="_blank">
@@ -126,31 +149,34 @@ PasarGuard is a user-friendly, feature-rich, and reliable proxy management tool.
 
 ### For a quick setup, use the following commands based on your preferred database.
 
+> These run the official PasarGuard installer unchanged and then switch the panel to this repository's image.
+> Do **not** use the stock installer for this panel: it installs the image without My Hosts and Subscription pages.
+
 ---
 
 **TimescaleDB (Recommended):**
 ```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database timescaledb
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-panel.sh)" install --database timescaledb
 ```
 
 **SQLite:**
 ```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-panel.sh)" install
 ```
 
 **MySQL:**
 ```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database mysql
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-panel.sh)" install --database mysql
 ```
 
 **MariaDB:**
 ```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database mariadb
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-panel.sh)" install --database mariadb
 ```
 
 **PostgreSQL:**
 ```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database postgresql
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbdhhdbdnd598-arch/pasarguard-node-dev/main/install-panel.sh)" install --database postgresql
 ```
 
 ### 📋 After installation:
