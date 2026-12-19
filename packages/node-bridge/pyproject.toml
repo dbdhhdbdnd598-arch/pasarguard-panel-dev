@@ -10,10 +10,9 @@ keywords = [
     "PasarGuard python",
     "PasarGuard API",
 ]
-license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.13.5",
     "aiohttp-socks>=0.11.0",
@@ -24,7 +23,7 @@ dependencies = [
     "python-socks[asyncio]>=2.8.1",
 ]
 
-classifiers = ["Programming Language :: Python :: 3.14"]
+classifiers = ["Programming Language :: Python :: 3.12"]
 
 [project.urls]
 Homepage = "https://github.com/PasarGuard/node_bridge_py"
@@ -38,8 +37,6 @@ exclude = ["PasarGuardNodeBridge/common"]
 ignore = [
     "N999",   # package is named PasarGuardNodeBridge to match the published API/import name
     "BLE001", # this is a network client library; boundaries must catch arbitrary grpc/aiohttp/ssl errors
-    "UP037",  # upstream 0.11.2 source is kept as released; these are newer pyupgrade rewrites of valid code
-    "UP043",
 ]
 
 [build-system]

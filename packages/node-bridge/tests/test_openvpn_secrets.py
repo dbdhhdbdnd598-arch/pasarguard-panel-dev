@@ -1,6 +1,9 @@
 import asyncio
+import hashlib
 import logging
+import tomllib
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp import web
@@ -46,6 +49,13 @@ def openvpn_user(email="1001", password=PASSWORD, inbounds=("openvpn-in",)):
 
 def xray_user(email="2002", inbounds=("vless-in",)):
     return create_user(email, create_proxy(vless_id=VLESS_ID), list(inbounds))
+
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def package_project_table():
+    return tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())["project"]
 
 
 class MaskSecretsTest(unittest.TestCase):
@@ -420,3 +430,20 @@ class RejectedOpenVpnUserPasswordTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackageMetadataTest(unittest.TestCase):
+    """The vendored package must declare what its upstream release declares."""
+
+    def test_declares_the_upstream_name_version_and_python_range(self):
+        project = package_project_table()
+        self.assertEqual(project["name"], "pasarguard-node-bridge")
+        self.assertEqual(project["version"], "0.11.2")
+        self.assertEqual(project["requires-python"], ">=3.12")
+        # No SPDX expression: upstream ships only the LICENSE file and claims nothing else.
+        self.assertNotIn("license", project)
+        self.assertEqual(project.get("license-files"), ["LICENSE"])
+
+    def test_license_file_is_the_upstream_gpl_text(self):
+        text = (PACKAGE_ROOT / "LICENSE").read_bytes()
+        self.assertEqual(hashlib.sha256(text).hexdigest()[:16], "3972dc9744f6499f")
