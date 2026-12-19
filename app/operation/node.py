@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.core.manager import core_manager
+from app.core.openvpn import OpenVPNKeyStore, node_config
 from app.db import AsyncSession, GetDB
 from app.db.crud.node import (
     bulk_reset_node_usage,
@@ -80,6 +81,7 @@ from app.node.manager_sync import publish_node_sync
 from app.node.nats_memory import clear_bridge_memory_for_node
 from app.operation import BaseOperation, OperatorType
 from app.operation.permissions import PermissionDenied, enforce_permission
+from app.utils.jwt import get_secret_key
 from app.utils.logger import get_logger
 from app.utils.pending_reads import PendingReads
 from app.utils.performance import phase
@@ -128,6 +130,9 @@ MTPROTO_START_TIMEOUT = 100
 MTPROTO_UNSUPPORTED_NODE_MESSAGE = (
     'This node does not support MTProto cores (it answered "invalid backend type"). Update your node.'
 )
+OPENVPN_UNSUPPORTED_NODE_MESSAGE = (
+    'This node does not support OpenVPN cores (it answered "invalid backend type"). Update your node.'
+)
 MTPROTO_SYNC_PENDING_MESSAGE = "The node is still applying the users and finishes on its own. Check again in a minute."
 _MTPROTO_RETRY_LATER_MARKERS = ("the users are still being applied", "context deadline exceeded")
 
@@ -135,6 +140,7 @@ _BACKEND_TYPES: dict[CoreType, int] = {
     CoreType.xray: service.BackendType.XRAY,
     CoreType.wg: service.BackendType.WIREGUARD,
     CoreType.mtproto: service.BackendType.MTPROTO,
+    CoreType.openvpn: service.BackendType.OPEN_VPN,
 }
 
 
@@ -479,6 +485,9 @@ class NodeOperation(BaseOperation):
                 start_kwargs["exclude_inbounds"] = core.exclude_inbound_tags
             elif core.type == CoreType.mtproto:
                 start_kwargs["timeout"] = max(getattr(db_node, "default_timeout", 0) or 0, MTPROTO_START_TIMEOUT)
+            elif core.type == CoreType.openvpn:
+                # The stored config holds the server key sealed; the node needs it as a PEM block.
+                start_kwargs["config"] = node_config(core, OpenVPNKeyStore(await get_secret_key()))
 
             if force_start and stop_first:
                 try:
@@ -670,6 +679,8 @@ class NodeOperation(BaseOperation):
             detail = e.detail[:1020] + "..." if len(e.detail) > 1024 else e.detail
             if is_mtproto and "invalid backend type" in e.detail.lower():
                 detail = MTPROTO_UNSUPPORTED_NODE_MESSAGE
+            elif core.type == CoreType.openvpn and "invalid backend type" in e.detail.lower():
+                detail = OPENVPN_UNSUPPORTED_NODE_MESSAGE
 
             logger.error(f"Failed to connect node {db_node.name} with id {db_node.id}, Error: {detail}")
 

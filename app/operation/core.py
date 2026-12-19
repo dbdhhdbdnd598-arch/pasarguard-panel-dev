@@ -5,7 +5,7 @@ from app import notification
 from app.core.hosts import host_manager
 from app.core.live_update import node_facing, only_live_parts_changed
 from app.core.manager import core_manager
-from app.core.openvpn import OpenVPNKeyStore, generate_openvpn_pki, seal_pki
+from app.core.openvpn import OpenVPNKeyStore, generate_openvpn_pki, openvpn_public_pki, seal_pki
 from app.db import AsyncSession
 from app.db.crud.core import (
     create_core_config,
@@ -25,7 +25,7 @@ from app.db.crud.wireguard import (
     wg_core_interfaces,
     wg_core_subnets,
 )
-from app.db.models import CoreType
+from app.db.models import CoreConfig, CoreType
 from app.models.admin import AdminDetails
 from app.models.certificate import CertificateFingerprintRequest, CertificateFingerprintResponse
 from app.models.core import (
@@ -253,15 +253,21 @@ class CoreOperation(BaseOperation):
         # validation, the WireGuard subnet check and the write all see it.
         if modified_core.type is None:
             modified_core.type = db_core.type
-        was_wg = bool(wg_core_interfaces(db_core))
-        # What nodes run now, read before update_core replaces it.
-        before = node_facing(await core_manager.get_core(db_core.id))
         if modified_core.type == CoreType.openvpn:
             try:
                 key_store = OpenVPNKeyStore(await get_secret_key())
                 modified_core.config = await _resolve_openvpn_config(modified_core.config, db_core.config, key_store)
             except Exception as e:
                 await self.raise_error(message=e, code=400, db=db)
+        return await self._modify_core_with_config(db, db_core, modified_core, admin)
+
+    async def _modify_core_with_config(
+        self, db: AsyncSession, db_core: CoreConfig, modified_core: CoreCreate, admin: AdminDetails
+    ) -> CoreModification:
+        """Validate a complete core config, store it, and apply it to hosts (and WireGuard pools)."""
+        was_wg = bool(wg_core_interfaces(db_core))
+        # What nodes run now, read before update_core replaces it.
+        before = node_facing(await core_manager.get_core(db_core.id))
         try:
             validated_core = core_manager.validate_core(
                 modified_core.config,
@@ -294,6 +300,48 @@ class CoreOperation(BaseOperation):
         await self._refresh_hosts_from_db(db)
 
         return CoreModification(core, only_live_parts_changed(before, node_facing(validated_core)))
+
+    async def get_openvpn_server_config(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> dict:
+        """An OpenVPN core's server instances and the PKI pieces a client receives. Never the server key."""
+        db_core = await self.get_openvpn_core(db, core_id)
+        # The manager holds the config after validation, with every default written out.
+        core = await core_manager.get_core(db_core.id)
+        return {
+            "id": db_core.id,
+            "name": db_core.name,
+            "instances": dict(core)["instances"],
+            "pki": openvpn_public_pki(core["pki"]),
+        }
+
+    async def get_openvpn_core(self, db: AsyncSession, core_id: int) -> CoreConfig:
+        db_core = await self.get_validated_core_config(db, core_id)
+        if db_core.type != CoreType.openvpn:
+            await self.raise_error(message=f'Core "{db_core.name}" is not an OpenVPN core', code=400, db=db)
+        return db_core
+
+    async def rotate_openvpn_pki(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> dict:
+        """Replace an OpenVPN core's PKI: a new CA, server certificate, server key and tls-crypt key.
+
+        Every client's stored .ovpn stops working until it fetches its subscription again. The
+        instances are kept as they are, and the new key is sealed before it is stored.
+        """
+        db_core = await self.get_openvpn_core(db, core_id)
+        key_store = OpenVPNKeyStore(await get_secret_key())
+        modified_core = CoreCreate(
+            name=db_core.name,
+            type=CoreType.openvpn,
+            config={**db_core.config, "pki": seal_pki(generate_openvpn_pki(), key_store)},
+            exclude_inbound_tags=[],
+            fallbacks_inbound_tags=[],
+        )
+        # The PKI is made here, not taken from a request, so it skips the request's pki resolution.
+        core = (await self._modify_core_with_config(db, db_core, modified_core, admin)).core
+        return {
+            "id": core.id,
+            "name": core.name,
+            "instances": core.config["instances"],
+            "pki": openvpn_public_pki(core.config["pki"]),
+        }
 
     async def delete_core(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> None:
         if core_id == 1:

@@ -295,6 +295,14 @@ def _validate_plain_server_key(value) -> None:
         raise TypeError("pki.server_key must be an EC private key; the node refuses other key types")
 
 
+def openvpn_public_pki(pki: dict) -> dict[str, str]:
+    """The PKI pieces a client receives: the CA, the server certificate and the tls-crypt key.
+
+    The server key is never among them, sealed or not.
+    """
+    return {field: pki[field] for field in ("ca_cert", "server_cert", "tls_crypt_key")}
+
+
 def seal_pki(pki: dict, key_store: OpenVPNKeyStore) -> dict[str, str]:
     """Validate a freshly generated PKI and return it in its stored form, the server key sealed.
 
