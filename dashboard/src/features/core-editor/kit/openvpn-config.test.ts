@@ -9,7 +9,10 @@ import {
   OPENVPN_CIPHERS,
   openVpnConfigToDraft,
   openVpnInstanceIssues,
+  openVpnInboundTags,
+  groupReachesOpenVpn,
   readOpenVpnPublicPki,
+  readServerPki,
   type OpenVpnInstanceDraft,
   type OpenVpnCoreDraft,
 } from '@/features/core-editor/kit/openvpn-config'
@@ -160,4 +163,43 @@ test('the CA reference is a short stable string that does not reveal the certifi
   assert.notEqual(caReference(storedPki.ca_cert.replace('MIIB', 'MIIC')), reference)
   assert.equal(caReference(''), null)
   assert.equal(caReference(null), null)
+})
+
+test('a server config from the API is reduced to its public PKI status', () => {
+  const raw = { id: 3, name: 'ovpn', instances: storedConfig.instances, pki: storedPki }
+  assert.deepEqual(readServerPki(raw), { generated: true, caReference: caReference(storedPki.ca_cert) })
+  // The endpoint's shape is not typed by the generated client, so anything that is not an object is "no PKI".
+  for (const value of [null, undefined, 'x', 3, [], {}]) assert.deepEqual(readServerPki(value), { generated: false, caReference: null }, JSON.stringify(value))
+  assert.equal(JSON.stringify(readServerPki(raw)).includes('sealed:'), false)
+})
+
+test("the tags a group can reach through OpenVPN are the instance tags of the OpenVPN cores", () => {
+  const cores = [
+    { type: 'openvpn', config: storedConfig },
+    { type: 'openvpn', config: { instances: [{ tag: 'vpn-wg-lookalike' }] } },
+    { type: 'xray', config: { instances: [{ tag: 'not-openvpn' }] } },
+    { type: 'wg', config: {} },
+    { type: undefined, config: storedConfig },
+  ]
+  assert.deepEqual([...openVpnInboundTags(cores)].sort(), ['vpn-tcp', 'vpn-udp', 'vpn-wg-lookalike'])
+  assert.deepEqual([...openVpnInboundTags([])], [])
+  assert.deepEqual([...openVpnInboundTags(undefined)], [])
+
+  const groups = [
+    { id: 1, inbound_tags: ['proxy', 'vpn-udp'] },
+    { id: 2, inbound_tags: ['proxy'] },
+    { id: 3, inbound_tags: ['wireguard'] },
+    { id: 4, inbound_tags: [] },
+    { id: 5, inbound_tags: null },
+  ]
+  assert.equal(groupReachesOpenVpn(groups, [1], cores), true)
+  assert.equal(groupReachesOpenVpn(groups, [2], cores), false)
+  assert.equal(groupReachesOpenVpn(groups, [2, 3], cores), false)
+  // A group with no tags at all reaches every inbound, the panel's rule, so it reaches OpenVPN too.
+  assert.equal(groupReachesOpenVpn(groups, [3, 4], cores), true)
+  assert.equal(groupReachesOpenVpn(groups, [4], cores), true)
+  assert.equal(groupReachesOpenVpn(groups, [5], cores), true)
+  assert.equal(groupReachesOpenVpn(groups, [], cores), false)
+  assert.equal(groupReachesOpenVpn(groups, [1], []), false)
+  assert.equal(groupReachesOpenVpn(undefined, [1], cores), false)
 })

@@ -241,3 +241,43 @@ function overlaps(a: { base: number; prefix: number }, b: { base: number; prefix
   const size = 2 ** (32 - Math.min(a.prefix, b.prefix))
   return Math.floor(a.base / size) === Math.floor(b.base / size)
 }
+
+/**
+ * The PKI status out of `GET /api/core/{id}/openvpn`. The generated client types that endpoint's body as
+ * `unknown`, so the public pieces are picked defensively and nothing else of the body is kept.
+ */
+export function readServerPki(serverConfig: unknown): OpenVpnPkiStatus {
+  if (!isRecord(serverConfig)) return { generated: false, caReference: null }
+  return readOpenVpnPublicPki(serverConfig.pki)
+}
+
+type CoreLike = { type?: string | null; config?: unknown }
+
+/** Every instance tag of the OpenVPN cores. An instance is one server, and its tag is the inbound hosts and groups name. */
+export function openVpnInboundTags(cores: readonly CoreLike[] | null | undefined): Set<string> {
+  const tags = new Set<string>()
+  for (const core of cores ?? []) {
+    if (core.type !== 'openvpn') continue
+    const parsed = openVpnConfigToDraft(core.config)
+    if (!parsed.ok) continue
+    for (const instance of parsed.draft.instances) {
+      if (instance.tag.trim()) tags.add(instance.tag.trim())
+    }
+  }
+  return tags
+}
+
+type GroupLike = { id: number; inbound_tags?: string[] | null }
+
+/** Whether any of the selected groups reaches an OpenVPN inbound. A group with no tags at all reaches every inbound. */
+export function groupReachesOpenVpn(groups: readonly GroupLike[] | null | undefined, selectedGroupIds: readonly number[], cores: readonly CoreLike[] | null | undefined): boolean {
+  if (selectedGroupIds.length === 0) return false
+  const openVpnTags = openVpnInboundTags(cores)
+  if (openVpnTags.size === 0) return false
+  const selected = new Set(selectedGroupIds)
+  return (groups ?? []).some(group => {
+    if (!selected.has(group.id)) return false
+    const tags = group.inbound_tags ?? []
+    return tags.length === 0 || tags.some(tag => openVpnTags.has(tag))
+  })
+}
