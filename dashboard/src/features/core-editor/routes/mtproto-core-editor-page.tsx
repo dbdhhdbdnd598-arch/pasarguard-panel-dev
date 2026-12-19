@@ -225,7 +225,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
     setSearchParams(
       prev => {
         const p = new URLSearchParams(prev)
-        if (value === 'wg') p.set('kind', 'wg')
+        if (value === 'wg' || value === 'openvpn') p.set('kind', value)
         else p.delete('kind')
         return p
       },
@@ -351,6 +351,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
                 <SelectItem value="xray">Xray</SelectItem>
                 <SelectItem value="wg">WireGuard</SelectItem>
                 <SelectItem value="mtproto">MTProto</SelectItem>
+                <SelectItem value="openvpn">OpenVPN</SelectItem>
               </SelectContent>
             </Select>
           </div>

@@ -191,7 +191,7 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
   const [openSection, setOpenSection] = useState<string | undefined>(undefined)
   const [wireguardOpenSection, setWireguardOpenSection] = useState<string | undefined>(undefined)
   const [isTransportOpen, setIsTransportOpen] = useState(false)
-  const [resolvedHostMode, setResolvedHostMode] = useState<'xray' | 'wireguard' | 'mtproto'>('xray')
+  const [resolvedHostMode, setResolvedHostMode] = useState<'xray' | 'wireguard' | 'mtproto' | 'openvpn'>('xray')
   const { t } = useTranslation()
   const dir = useDirDetection()
   const isMobile = useIsMobile()
@@ -415,10 +415,12 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
   const effectiveFingerprint = selectedFingerprint && selectedFingerprint !== 'none' ? selectedFingerprint : selectedInbound?.fingerprint || 'chrome'
   const isWireGuardInbound = selectedInbound?.protocol === 'wireguard'
   const isMtprotoInbound = selectedInbound?.protocol === 'mtproto'
-  const isSimpleInbound = isWireGuardInbound || isMtprotoInbound
+  const isOpenVpnInbound = selectedInbound?.protocol === 'openvpn'
+  const isSimpleInbound = isWireGuardInbound || isMtprotoInbound || isOpenVpnInbound
   const isInboundModeResolved = !isDialogOpen || !selectedInboundTag || !!selectedInbound || !isLoadingInbounds
   const shouldRenderWireGuardLayout = resolvedHostMode === 'wireguard'
   const shouldRenderMtprotoLayout = resolvedHostMode === 'mtproto'
+  const shouldRenderOpenVpnLayout = resolvedHostMode === 'openvpn'
   const mtprotoLinkType = form.watch('transport_settings.mtproto_settings.link_type') ?? 'auto'
 
   // Update the hosts query to refetch only when needed (not on dialog open)
@@ -462,7 +464,9 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
     }
 
     if (selectedInbound) {
-      setResolvedHostMode(selectedInbound.protocol === 'wireguard' ? 'wireguard' : selectedInbound.protocol === 'mtproto' ? 'mtproto' : 'xray')
+      setResolvedHostMode(
+        selectedInbound.protocol === 'wireguard' ? 'wireguard' : selectedInbound.protocol === 'mtproto' ? 'mtproto' : selectedInbound.protocol === 'openvpn' ? 'openvpn' : 'xray',
+      )
       return
     }
 
@@ -476,7 +480,7 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
       return
     }
 
-    if (resolvedHostMode === 'wireguard' || resolvedHostMode === 'mtproto') {
+    if (resolvedHostMode === 'wireguard' || resolvedHostMode === 'mtproto' || resolvedHostMode === 'openvpn') {
       setOpenSection(undefined)
     } else {
       setWireguardOpenSection(undefined)
@@ -659,7 +663,7 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                 )}
               />
 
-              {!shouldRenderMtprotoLayout && (
+              {!shouldRenderMtprotoLayout && !shouldRenderOpenVpnLayout && (
                 <FormField
                   control={form.control}
                   name="subscription_templates.xray"
@@ -904,6 +908,14 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>{t('loading', { defaultValue: 'Loading...' })}</span>
                   </div>
+                </div>
+              ) : shouldRenderOpenVpnLayout ? (
+                <div className="mb-6 space-y-4 rounded-sm border px-4 py-3">
+                  <p className="text-muted-foreground text-sm">
+                    {t('hostsDialog.openvpn.hint', {
+                      defaultValue: "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply.",
+                    })}
+                  </p>
                 </div>
               ) : shouldRenderMtprotoLayout ? (
                 <div className="mb-6 space-y-4 rounded-sm border px-4 py-3">
