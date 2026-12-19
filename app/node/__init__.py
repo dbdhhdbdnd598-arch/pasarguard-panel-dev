@@ -13,6 +13,9 @@ from app.node.user import core_users
 from app.utils.logger import get_logger
 from config import nats_settings
 
+# Reading a node's health flag is a local memory read behind the node's lock, never an RPC.
+HEALTH_READ_TIMEOUT = 1.0
+
 type_map = {
     NodeConnectionType.rest: NodeType.rest,
     NodeConnectionType.grpc: NodeType.grpc,
@@ -224,11 +227,29 @@ class NodeManager:
             ]
 
     async def get_healthy_nodes(self) -> list[tuple[int, PasarGuardNode]]:
-        async with self._lock.reader_lock:
-            nodes: list[tuple[int, PasarGuardNode]] = [
-                (id, node) for id, node in self._nodes.items() if (await node.get_health() == Health.HEALTHY)
-            ]
-            return nodes
+        """Nodes the bridge reports as healthy.
+
+        Reading a node's health is a memory read behind that node's own lock. The
+        nodes are snapshotted and the lock released first, and every read is bounded
+        and run at the same time, so one node whose state is slow to read is left
+        out of this list instead of holding up the others and every writer.
+        """
+        items = await self._snapshot_node_items()
+        if not items:
+            return []
+        reads = [asyncio.ensure_future(node.get_health()) for _, node in items]
+        try:
+            await asyncio.wait(reads, timeout=HEALTH_READ_TIMEOUT)
+        finally:
+            for read in reads:
+                if not read.done():
+                    read.cancel()
+            await asyncio.gather(*reads, return_exceptions=True)
+        healthy = []
+        for (node_id, node), read in zip(items, reads, strict=True):
+            if read.done() and not read.cancelled() and read.exception() is None and read.result() is Health.HEALTHY:
+                healthy.append((node_id, node))
+        return healthy
 
     async def _snapshot_nodes(self) -> list[PasarGuardNode]:
         async with self._lock.reader_lock:
