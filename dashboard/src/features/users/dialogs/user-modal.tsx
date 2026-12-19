@@ -73,7 +73,7 @@ import {
   UserRoundPlus,
 } from 'lucide-react'
 import React, { useEffect, useState } from 'react'
-import { UseFormReturn } from 'react-hook-form'
+import { UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
@@ -538,10 +538,9 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   const { data: allCores } = useGetAllCores(undefined, {
     query: { staleTime: 5 * 60 * 1000, gcTime: 10 * 60 * 1000, enabled: isDialogOpen },
   })
-  const reachesOpenVpn = React.useMemo(
-    () => groupReachesOpenVpn(allGroups?.groups, form.watch('group_ids') ?? [], allCores?.cores),
-    [allGroups?.groups, allCores?.cores, form],
-  )
+  // useWatch, not form.watch: the block must appear the moment a group is ticked.
+  const selectedGroupIds = useWatch({ control: form.control, name: 'group_ids' }) ?? []
+  const reachesOpenVpn = React.useMemo(() => groupReachesOpenVpn(allGroups?.groups, selectedGroupIds, allCores?.cores), [allGroups?.groups, allCores?.cores, selectedGroupIds])
 
   // Prefetch lightweight groups while modal is open so the Groups tab can render immediately.
   useGetGroupsSimple(

@@ -57,7 +57,7 @@ export function OpenVpnPkiPanel({ coreId, fallback, server, loading, canRotate, 
                     : t('coreEditor.openvpn.pki.titleMissing', { defaultValue: 'No PKI' })}
               </h3>
               {!isNew && status.generated && (
-                <Badge variant="secondary" className="font-mono text-[10px]">
+                <Badge dir="ltr" variant="secondary" className="font-mono text-[10px]">
                   {t('coreEditor.openvpn.pki.caReference', { defaultValue: 'CA {{reference}}', reference: status.caReference ?? '' })}
                 </Badge>
               )}
