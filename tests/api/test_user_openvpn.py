@@ -183,10 +183,13 @@ def test_a_user_in_an_openvpn_group_gets_credentials_that_every_admin_response_s
         delete_user(access_token, user["username"])
 
 
-def test_the_username_is_derived_from_the_user_id(access_token, openvpn_group):
-    user = create_user(access_token, group_ids=[openvpn_group["id"]])
+def test_the_username_is_the_users_panel_username(access_token, openvpn_group):
+    username = unique_name("ali")
+    user = create_user(access_token, group_ids=[openvpn_group["id"]], payload={"username": username})
     try:
-        assert _stored_settings(user["id"])["username"] == f"pg-{user['id']}"
+        stored = _stored_settings(user["id"])
+        assert stored["username"] == username
+        assert _USERNAME_RE.fullmatch(stored["username"])
     finally:
         delete_user(access_token, user["username"])
 
@@ -208,7 +211,7 @@ def test_the_response_shows_the_username_the_limit_and_the_password(access_token
     )
     try:
         shown = _get_user(access_token, user["id"])["proxy_settings"]["openvpn"]
-        assert shown["username"] == f"pg-{user['id']}"
+        assert shown["username"] == user["username"]
         assert shown["max_concurrent_connections"] == 3
         assert shown["password"] == _stored_settings(user["id"])["password"]
     finally:
@@ -413,7 +416,7 @@ def test_a_user_created_from_a_template_gets_credentials_with_its_own_username(a
         assert response.status_code == status.HTTP_201_CREATED, response.text
         user = response.json()
         stored = _stored_settings(user["id"])
-        assert stored["username"] == f"pg-{user['id']}"
+        assert stored["username"] == username
         assert user["proxy_settings"]["openvpn"]["password"] == stored["password"]
     finally:
         delete_user(access_token, username)
@@ -447,16 +450,16 @@ def test_users_created_in_bulk_from_a_template_each_get_their_own_username(acces
                     .scalars()
                     .all()
                 )
-                return [(row.id, (row.proxy_settings.get("openvpn") or {})) for row in rows]
+                return [(row.id, row.username, (row.proxy_settings.get("openvpn") or {})) for row in rows]
 
         rows = asyncio.run(_rows())
         assert len(rows) == 3
-        # The username is assigned from each row's own id after the insert, so the bulk path needs it too.
-        assert [settings["username"] for _, settings in rows] == [f"pg-{row_id}" for row_id, _ in rows]
-        assert len({settings["password"] for _, settings in rows}) == 3
-        assert all(len(settings["password"]) >= 24 for _, settings in rows)
+        # Each row's OpenVPN username is its own panel username; the bulk path issues them like the single one.
+        assert [settings["username"] for _, panel_name, settings in rows] == [panel_name for _, panel_name, _ in rows]
+        assert len({settings["password"] for _, _, settings in rows}) == 3
+        assert all(len(settings["password"]) >= 24 for _, _, settings in rows)
     finally:
-        for row_id, _ in rows:
+        for row_id, _, _ in rows:
             client.delete(f"/api/user/by-id/{row_id}", headers=auth_headers(access_token))
         _delete_template(access_token, template["id"])
 
@@ -582,14 +585,14 @@ def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, e
             to_admin.text
         )
         inline = re.search(r"^<auth-user-pass>\n(.*?)\n</auth-user-pass>$", by_token.text, re.MULTILINE | re.DOTALL)
-        assert inline and inline.group(1) == f"pg-{user['id']}\n{third}", (
+        assert inline and inline.group(1) == f"{user['username']}\n{third}", (
             "the profile must carry the current password, or the test proves nothing"
         )
         split = client.get(f"{user['subscription_url']}/openvpn?variant=split")
         assert split.status_code == status.HTTP_200_OK and split.content[:2] == b"PK", split.text
         with zipfile.ZipFile(io.BytesIO(split.content)) as archive:
             auth_file = archive.read("openvpn-udp.auth.txt")
-        assert auth_file == f"pg-{user['id']}\n{third}\n".encode()
+        assert auth_file == f"{user['username']}\n{third}\n".encode()
 
         # Read the user the ways the dashboard does: these responses now carry the password, and a log
         # line of a response body would be a leak like any other.
@@ -705,3 +708,130 @@ def test_the_subscription_and_the_ovpn_carry_the_users_own_password_and_nobody_e
         delete_user(access_token, user["username"])
         delete_user(access_token, other["username"])
         client.delete(f"/api/host/{host.json()['id']}", headers=auth_headers(access_token))
+
+
+# --- the OpenVPN username is the user's panel username ---
+
+
+def test_the_ovpn_the_admin_api_and_the_dashboard_show_the_same_username(access_token, openvpn_group):
+    """Three places, one name: the .ovpn, the admin API's user response, and the admin's OpenVPN download."""
+    host = client.post(
+        "/api/host",
+        headers=auth_headers(access_token),
+        json={
+            "remark": unique_name("ovpn_same_host"),
+            "address": ["vpn.example.net"],
+            "port": 1194,
+            "inbound_tag": TAG,
+            "priority": 1,
+        },
+    )
+    assert host.status_code == status.HTTP_201_CREATED, host.text
+    username = unique_name("same-name")
+    user = create_user(access_token, group_ids=[openvpn_group["id"]], payload={"username": username})
+    try:
+        shown = _get_user(access_token, user["id"])["proxy_settings"]["openvpn"]["username"]
+        assert shown == username
+
+        download = client.get(f"/api/user/by-id/{user['id']}/openvpn", headers=auth_headers(access_token))
+        assert download.status_code == status.HTTP_200_OK, download.text[:200]
+        inline = re.search(r"^<auth-user-pass>\n([^\n]+)\n", download.text, re.MULTILINE)
+        assert inline and inline.group(1) == username
+    finally:
+        delete_user(access_token, username)
+        client.delete(f"/api/host/{host.json()['id']}", headers=auth_headers(access_token))
+
+
+def test_the_node_payload_names_the_panel_username_under_the_users_id(access_token, openvpn_group):
+    """The node keys a user by its id and stores one name per id (backend/openvpn/sync.go, UpdateUsers): it
+    removes the name it holds for that id before it adds the pair in the payload. So the payload only has
+    to carry the panel username under the same id for an older name to stop working."""
+    from app.node.user import serialize_user
+
+    username = unique_name("payload")
+    user = create_user(access_token, group_ids=[openvpn_group["id"]], payload={"username": username})
+    try:
+
+        async def _payload():
+            async with TestSession() as session:
+                db_user = await session.get(User, user["id"])
+                return await serialize_user(db_user)
+
+        proto = asyncio.run(_payload())
+        assert proto.email == str(user["id"])
+        assert proto.proxies.open_vpn.username == username
+    finally:
+        delete_user(access_token, username)
+
+
+def test_a_username_the_node_would_refuse_gives_a_clear_error_and_no_credential(access_token, openvpn_group):
+    """The panel allows 128 characters; the node caps the OpenVPN name at 64. A user of an OpenVPN group
+    whose name is longer is refused with the reason, so no such user exists and none gets a credential."""
+    long_name = unique_name("x" * 56)
+    assert len(long_name) > 64
+
+    response = client.post(
+        "/api/user",
+        headers=auth_headers(access_token),
+        json={"username": long_name, "group_ids": [openvpn_group["id"]], "proxy_settings": {}},
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert "64 characters or fewer" in response.text and "OpenVPN" in response.text
+    assert client.get(f"/api/user/by-username/{long_name}", headers=auth_headers(access_token)).status_code == 404
+
+
+def test_a_long_username_is_fine_for_a_user_without_openvpn_access(access_token):
+    """The cap is the VPN server's; it only matters for a user who would get OpenVPN credentials."""
+    long_name = unique_name("y" * 56)
+    user = create_user(access_token, payload={"username": long_name})
+    try:
+        stored = _stored_settings(user["id"])
+        assert stored.get("username") is None and stored.get("password") is None
+    finally:
+        delete_user(access_token, long_name)
+
+
+def test_a_stored_name_that_is_not_the_panel_username_follows_it_on_the_next_write(access_token, openvpn_group):
+    """A user issued a pg-<id> name by an earlier build: the next write through the API gives them their
+    panel username and keeps the password, so nobody is locked out, and the node receives the new pair
+    under the same id and drops the old name. The panel has no rename: this is the one way the stored
+    name can differ, and the one way it is brought back in step."""
+    from app.node.user import serialize_user
+
+    username = unique_name("legacy")
+    user = create_user(access_token, group_ids=[openvpn_group["id"]], payload={"username": username})
+    try:
+
+        async def _plant_legacy_name():
+            async with TestSession() as session:
+                row = await session.get(User, user["id"])
+                row.proxy_settings = {
+                    **row.proxy_settings,
+                    "openvpn": {**row.proxy_settings["openvpn"], "username": "pg-7"},
+                }
+                await session.commit()
+
+        asyncio.run(_plant_legacy_name())
+        legacy = _stored_settings(user["id"])
+        assert legacy["username"] == "pg-7"
+
+        response = client.put(
+            f"/api/user/by-id/{user['id']}", headers=auth_headers(access_token), json={"data_limit": 4096}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+
+        after = _stored_settings(user["id"])
+        assert after["username"] == username
+        assert after["password"] == legacy["password"]
+
+        async def _payload():
+            async with TestSession() as session:
+                db_user = await session.get(User, user["id"])
+                return await serialize_user(db_user)
+
+        proto = asyncio.run(_payload())
+        assert proto.email == str(user["id"]) and proto.proxies.open_vpn.username == username
+        assert proto.proxies.open_vpn.password == legacy["password"]
+    finally:
+        delete_user(access_token, username)

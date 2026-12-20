@@ -4055,7 +4055,7 @@
     "proxySettings.mtprotoLimitPlaceholder": "پیش‌فرض هسته",
     "proxySettings.mtprotoLimitInvalid": "باید عدد صحیحی از 0 تا 4294967295 باشد",
     "proxySettings.mtprotoLimitsHint": "اگر خالی باشد، تنظیمات هسته MTProto اعمال می‌شود. محدودیت‌ها روی هر نود جداگانه اعمال می‌شوند.",
-    "proxySettings.openvpnHint": "رمز فعلی نمایش داده می‌شود. برای نگه‌داشتن آن خالی بگذارید، یا رمز جدید بسازید؛ کاربر اطلاعات ورود خود را داخل فایل ‎.ovpn‎ دریافت می‌کند.",
+    "proxySettings.openvpnHint": "نام کاربری OpenVPN همان نام کاربری همین کاربر است. رمز فعلی نمایش داده می‌شود: برای نگه‌داشتن آن خالی بگذارید، یا رمز جدید بسازید. نام کاربریِ بلندتر از ۶۴ نویسه تا کوتاه‌شدن، دسترسی OpenVPN نمی‌گیرد.",
     "proxySettings.openvpnPassword": "رمز OpenVPN",
     "proxySettings.openvpnPasswordPlaceholder": "خالی یعنی رمز فعلی حفظ شود",
     "proxySettings.openvpnPasswordPlaceholderNew": "خالی یعنی هنگام ذخیره ساخته شود",

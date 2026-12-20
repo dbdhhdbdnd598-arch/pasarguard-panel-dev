@@ -74,7 +74,6 @@ from app.models.user import (
 )
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
 from app.subscription.sub_update_buffer import flush_user_sub_updates, queue_user_sub_update
-from app.utils.openvpn import assign_openvpn_usernames
 from app.utils.performance import phase
 
 from .general import (
@@ -1192,7 +1191,6 @@ async def create_user(
     db.add(db_user)
     await db.flush()
     await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(groups))
-    assign_openvpn_usernames([db_user])
 
     if new_user.next_plan:
         db_user.next_plan = NextPlan(user_id=db_user.id, **new_user.next_plan.model_dump())
@@ -1229,7 +1227,6 @@ async def create_users_bulk(
     await db.flush()
     group_tags = await tags_from_groups(groups)
     await sync_users_allocations(db, db_users, tags_by_user={user.id: group_tags for user in db_users})
-    assign_openvpn_usernames(db_users)
 
     next_plans: list[NextPlan] = []
     for db_user, new_user in zip(db_users, new_users):

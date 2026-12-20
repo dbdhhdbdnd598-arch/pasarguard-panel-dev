@@ -318,7 +318,7 @@ def test_the_default_profile_is_refetched_after_the_password_is_rotated(openvpn_
     clear_sub_config_cache()
     _, _, first = _fetch(user)
     before = _stored_settings(user["id"])["password"]
-    assert _inline_credentials(first.decode()) == f"pg-{user['id']}\n{before}"
+    assert _inline_credentials(first.decode()) == f"{user['username']}\n{before}"
 
     response = client.post(f"/api/user/by-id/{user['id']}/revoke_sub", headers=auth_headers(access_token))
     assert response.status_code == status.HTTP_200_OK, response.text
@@ -328,7 +328,7 @@ def test_the_default_profile_is_refetched_after_the_password_is_rotated(openvpn_
     second = client.get(f"{new_url}/openvpn").content
     after = _stored_settings(user["id"])["password"]
     assert after != before
-    assert _inline_credentials(second.decode()) == f"pg-{user['id']}\n{after}"
+    assert _inline_credentials(second.decode()) == f"{user['username']}\n{after}"
     assert before.encode() not in second
 
 

@@ -2250,7 +2250,7 @@
     "createError": "Failed to create user «{{name}}»",
     "selectStatus": "Select status",
     "selectedTemplates": "{{count}} Template(s) selected",
-    "proxySettings.openvpnHint": "The current password is shown. Leave it empty to keep it, or generate a new one; a user receives their credentials inside their .ovpn file.",
+    "proxySettings.openvpnHint": "The OpenVPN username is this user's own username. The current password is shown: leave it empty to keep it, or generate a new one. A username longer than 64 characters gets no OpenVPN access until it is shortened.",
     "proxySettings.openvpnPassword": "OpenVPN password",
     "proxySettings.openvpnPasswordPlaceholder": "Empty keeps the current password",
     "proxySettings.openvpnPasswordPlaceholderNew": "Empty generates one on save",

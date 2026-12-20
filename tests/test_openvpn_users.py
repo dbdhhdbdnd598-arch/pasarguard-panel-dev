@@ -90,21 +90,32 @@ class TestSettings:
 
 
 class TestUsername:
-    def test_the_username_is_derived_from_the_user_id_and_matches_the_node_pattern(self):
+    def test_the_username_is_the_users_panel_username(self):
+        assert username_for_user("owner") == "owner"
+        assert username_for_user("ali.v2") == "ali.v2"
+
+    def test_every_name_the_panel_allows_is_valid_for_the_node(self):
+        """The panel's character class is the node's; a valid panel name is a valid OpenVPN name up to
+        the node's cap of 64 characters."""
         import re
 
-        for user_id in (1, 42, 2**31 - 1, 0):
-            username = username_for_user(user_id)
-            assert re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", username)
-            assert username == username_for_user(user_id)
+        for name in ("a", "owner", "ali-v2", "user_name", "name@host", "first.last", "x" * 64):
+            assert re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", username_for_user(name)), name
+
+    def test_a_name_longer_than_the_node_accepts_is_refused_with_a_clear_message(self):
+        with pytest.raises(ValueError, match="64 characters or fewer.*OpenVPN"):
+            username_for_user("x" * 65)
+
+    @pytest.mark.parametrize("name", ["", "   ", "has space", "tab\there", "semi;colon", "sl/ash"])
+    def test_a_name_the_node_would_refuse_is_refused_here(self, name):
+        with pytest.raises(ValueError, match="OpenVPN"):
+            username_for_user(name)
 
     def test_two_users_never_share_a_username(self):
-        names = {username_for_user(user_id) for user_id in range(1, 2000)}
+        # The panel's usernames are unique, and the OpenVPN name is that username, one for one.
+        names = {username_for_user(name) for name in ("ali", "sara", "owner", "ali.v2")}
 
-        assert len(names) == 1999
-
-    def test_a_username_cannot_be_guessed_from_another_user(self):
-        assert username_for_user(8) != username_for_user(9)
+        assert names == {"ali", "sara", "owner", "ali.v2"}
 
 
 class TestSerializeForNode:
@@ -166,16 +177,16 @@ def _xray_core() -> SimpleNamespace:
 
 
 class TestPrepareCredentials:
-    async def _prepare(self, proxy_settings: ProxyTable, cores, group_tags, *, current=None, user_id=7):
+    async def _prepare(self, proxy_settings: ProxyTable, cores, group_tags, *, current=None, username="ali"):
         groups = [SimpleNamespace(is_disabled=False, inbounds=[SimpleNamespace(tag=tag) for tag in group_tags])]
         return await prepare_openvpn_credentials(
-            None, proxy_settings, user_id=user_id, groups=groups, cores=cores, current_password=current
+            None, proxy_settings, username=username, groups=groups, cores=cores, current_password=current
         )
 
-    async def test_a_user_in_an_openvpn_group_gets_a_fresh_username_and_password(self):
+    async def test_a_user_in_an_openvpn_group_gets_the_panel_username_and_a_password(self):
         settings = await self._prepare(ProxyTable(), [_openvpn_core()], {TAG})
 
-        assert settings.openvpn.username == username_for_user(7)
+        assert settings.openvpn.username == "ali"
         assert settings.openvpn.password and len(settings.openvpn.password) >= 24
 
     async def test_a_user_without_openvpn_access_gets_nothing(self):
@@ -185,31 +196,34 @@ class TestPrepareCredentials:
 
     async def test_an_existing_password_is_kept_and_never_regenerated(self):
         before = ProxyTable.model_validate(
-            {"openvpn": {"username": "u7", "password": "keep-me", "max_concurrent_connections": 2}}
+            {"openvpn": {"username": "ali", "password": "keep-me", "max_concurrent_connections": 2}}
         )
 
         after = await self._prepare(before, [_openvpn_core()], {TAG})
 
         assert after.openvpn.password == "keep-me"
         assert after.openvpn.max_concurrent_connections == 2
+        assert after.openvpn.username == "ali"
 
     async def test_a_supplied_password_is_accepted_when_the_user_has_access(self):
-        before = ProxyTable.model_validate({"openvpn": {"username": "u7", "password": "new-password"}})
+        before = ProxyTable.model_validate({"openvpn": {"username": "ali", "password": "new-password"}})
 
         after = await self._prepare(before, [_openvpn_core()], {TAG}, current="old")
 
         assert after.openvpn.password == "new-password"
-        assert after.openvpn.username == username_for_user(7)
+        assert after.openvpn.username == "ali"
 
-    async def test_a_supplied_username_is_replaced_by_the_users_own(self):
-        before = ProxyTable.model_validate({"openvpn": {"username": "someone-else", "password": "pw"}})
+    async def test_a_stored_name_from_before_follows_the_panel_username(self):
+        """A user renamed in the panel keeps the password and gets the panel's name for them, so the node
+        drops the old one."""
+        before = ProxyTable.model_validate({"openvpn": {"username": "pg-7", "password": "keep-me"}})
 
-        after = await self._prepare(before, [_openvpn_core()], {TAG}, current=None)
+        after = await self._prepare(before, [_openvpn_core()], {TAG})
 
-        assert after.openvpn.username != "someone-else"
+        assert after.openvpn == OpenVPNSettings(username="ali", password="keep-me")
 
     async def test_a_user_who_lost_access_loses_the_credentials(self):
-        before = ProxyTable.model_validate({"openvpn": {"username": "u7", "password": "pw"}})
+        before = ProxyTable.model_validate({"openvpn": {"username": "ali", "password": "pw"}})
 
         after = await self._prepare(before, [_openvpn_core()], {"some-xray-tag"})
 
@@ -223,7 +237,19 @@ class TestPrepareCredentials:
     async def test_the_group_tags_are_what_the_user_can_reach(self):
         settings = await self._prepare(ProxyTable(), [_openvpn_core()], {TAG, "other"})
 
-        assert settings.openvpn.username
+        assert settings.openvpn.username == "ali"
+
+    async def test_a_name_the_node_would_refuse_is_refused_before_anything_is_issued(self):
+        """The panel allows 128 characters; the node caps the OpenVPN name at 64. The write is refused
+        with the reason, so the admin renames the user, and no credential is issued meanwhile."""
+        with pytest.raises(ValueError, match="64 characters or fewer"):
+            await self._prepare(ProxyTable(), [_openvpn_core()], {TAG}, username="x" * 65)
+
+    async def test_a_name_the_node_would_refuse_is_nothing_to_a_user_without_openvpn_access(self):
+        """The cap only matters for a user who would get OpenVPN credentials."""
+        settings = await self._prepare(ProxyTable(), [_openvpn_core()], {"some-xray-tag"}, username="x" * 65)
+
+        assert settings.openvpn.username is None
 
 
 class TestRevocationAndRemoval:

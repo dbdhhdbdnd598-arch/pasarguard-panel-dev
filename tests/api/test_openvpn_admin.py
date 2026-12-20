@@ -207,7 +207,7 @@ class TestUserOvpnEndpoint:
             stored = _stored_settings(user["id"])
             assert f"{stored['username']}\n{stored['password']}\n".encode() in response.content
             assert other_stored.get("password") is None
-            assert f"pg-{other['id']}".encode() not in response.content
+            assert other["username"].encode() not in response.content
         finally:
             delete_user(access_token, other["username"])
 

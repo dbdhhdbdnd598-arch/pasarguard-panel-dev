@@ -2355,7 +2355,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                             <>
                               <p className="text-muted-foreground mb-2 text-xs">
                                 {t('userDialog.proxySettings.openvpnHint', {
-                                  defaultValue: 'The current password is shown. Leave it empty to keep it, or generate a new one; a user receives their credentials inside their .ovpn file.',
+                                  defaultValue: "The OpenVPN username is this user's own username. The current password is shown: leave it empty to keep it, or generate a new one. A username longer than 64 characters gets no OpenVPN access until it is shortened.",
                                 })}
                               </p>
                               <FormField

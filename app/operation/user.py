@@ -362,6 +362,7 @@ class UserOperation(BaseOperation):
                 db,
                 groups,
                 user_to_create.proxy_settings,
+                username=user_to_create.username,
             )
 
         duplicate_key = _duplicate_wireguard_public_key_usernames(users_to_create)
@@ -463,7 +464,7 @@ class UserOperation(BaseOperation):
         groups: list,
         proxy_settings: ProxyTable,
         *,
-        user_id: int | None = None,
+        username: str,
         exclude_user_id: int | None = None,
         current_mtproto_secret: str | None = None,
         current_openvpn_password: str | None = None,
@@ -484,8 +485,7 @@ class UserOperation(BaseOperation):
             return await prepare_openvpn_credentials(
                 db,
                 proxy_settings,
-                # A new user has no id yet; its username is assigned right after the row is inserted.
-                user_id=user_id or 0,
+                username=username,
                 groups=groups,
                 current_password=current_openvpn_password,
             )
@@ -501,7 +501,7 @@ class UserOperation(BaseOperation):
             db,
             groups,
             ProxyTable.model_validate(build_revoked_proxy_settings(db_user)),
-            user_id=db_user.id,
+            username=db_user.username,
             exclude_user_id=db_user.id,
         )
 
@@ -746,7 +746,9 @@ class UserOperation(BaseOperation):
         db_admin = await get_admin(db, admin.username, load_users=False, load_usage_logs=False)
         # peer IPs are never taken from input; the subnet pool assigns them at creation
         new_user.proxy_settings.wireguard.peer_ips = []
-        new_user.proxy_settings = await self._prepare_user_proxy_settings(db, all_groups, new_user.proxy_settings)
+        new_user.proxy_settings = await self._prepare_user_proxy_settings(
+            db, all_groups, new_user.proxy_settings, username=new_user.username
+        )
 
         try:
             db_user = await create_user(db, new_user, all_groups, db_admin)
@@ -890,7 +892,7 @@ class UserOperation(BaseOperation):
             db,
             effective_groups,
             proxy_settings_to_prepare,
-            user_id=db_user.id,
+            username=db_user.username,
             exclude_user_id=db_user.id,
             current_mtproto_secret=current_proxy_settings.mtproto.secret,
             current_openvpn_password=current_proxy_settings.openvpn.password,

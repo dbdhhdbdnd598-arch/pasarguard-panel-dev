@@ -110,7 +110,12 @@ test('a user without a password gets an empty field, not the string "null"', () 
   assert.deepEqual(openVpnSettingsToForm(undefined), undefined)
 })
 
-test('the username is not carried into the form: the panel names the user', () => {
+test('the username is neither shown nor sent: it is the user\'s own username, named by the panel', () => {
+  // The OpenVPN username is the user's panel username, so the dialog has no field for it and the form never
+  // carries one back, whatever an API client puts in.
   const form = openVpnSettingsToForm({ username: 'ali', password: 'stored-pass', max_concurrent_connections: 0 })
   assert.equal('username' in (form ?? {}), false)
+  const parsed = proxyTableInputSchema.safeParse({ openvpn: { username: 'typed-by-admin', password: 'p', max_concurrent_connections: 1 } })
+  assert.equal(parsed.success, true)
+  if (parsed.success) assert.equal('username' in parsed.data.openvpn!, false)
 })

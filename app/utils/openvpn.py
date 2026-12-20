@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from sqlalchemy import select
@@ -9,16 +10,27 @@ from app.db.crud.wireguard import tags_from_groups
 from app.db.models import CoreConfig, CoreType
 from app.models.proxy import OpenVPNSettings, ProxyTable, generate_openvpn_password
 
-_USERNAME_PREFIX = "pg-"
+# The node's rule for an OpenVPN username (backend/openvpn/user.go): 1 to 64 characters of this class. It is
+# written into management replies and log lines and becomes the session's common name.
+_OPENVPN_USERNAME_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
+_OPENVPN_USERNAME_MAX = 64
 
 
-def username_for_user(user_id: int) -> str:
-    """The OpenVPN username of a panel user: fixed, unique, and valid for the node.
+def username_for_user(username: str) -> str:
+    """The OpenVPN username of a panel user: their own username in the panel, so they log in with the same
+    name everywhere. Usernames are unique in the panel, so no two users can share one.
 
-    The node knows the user by its numeric id (sent as the proto ``email``), so the username is that
-    id with a prefix. A client then logs in with a name no other user can be given by a write path.
+    Held to the node's rule before it is stored. The panel allows the same characters and up to 128 of
+    them, so the only name the node would refuse is one longer than 64 characters.
     """
-    return f"{_USERNAME_PREFIX}{int(user_id)}"
+    name = username.strip() if isinstance(username, str) else ""
+    if not _OPENVPN_USERNAME_RE.fullmatch(name):
+        raise ValueError(
+            f'The username "{username[:80]}" cannot be an OpenVPN username: the VPN server takes '
+            f"{_OPENVPN_USERNAME_MAX} characters or fewer from letters, digits and _ . @ -. "
+            "Rename the user to give them OpenVPN access."
+        )
+    return name
 
 
 async def get_openvpn_cores(db: AsyncSession) -> list[CoreConfig]:
@@ -48,17 +60,19 @@ async def prepare_openvpn_credentials(
     db: AsyncSession,
     proxy_settings: ProxyTable,
     *,
-    user_id: int,
+    username: str,
     groups: Iterable | None = None,
     cores: Iterable[CoreConfig] | None = None,
     current_password: str | None = None,
 ) -> ProxyTable:
     """Give a user its OpenVPN credentials on a write path (create, modify, template, bulk create, revoke).
 
-    A user who can reach an OpenVPN instance gets the panel's username for their id and a password:
-    the one in the request if it is new, else the one they had, else a fresh random one. A user who
-    cannot reach any instance loses the credentials, so a node stops serving them on the next sync.
-    The concurrent-connection limit is the admin's setting and is kept either way.
+    A user who can reach an OpenVPN instance gets their panel username and a password: the one in the
+    request if it is new, else the one they had, else a fresh random one. The username is taken from the
+    panel on every write, so a stored name that is not the panel username (one issued by an earlier build)
+    is replaced with it and the password kept; the node receives the new pair under the same user id and
+    drops the old name. A user who cannot reach any instance loses the credentials, so a node stops serving
+    them on the next sync. The concurrent-connection limit is the admin's setting and is kept either way.
     """
     if cores is None:
         cores = await get_openvpn_cores(db)
@@ -76,24 +90,8 @@ async def prepare_openvpn_credentials(
         supplied if supplied and supplied != current_password else (current_password or generate_openvpn_password())
     )
     proxy_settings.openvpn = OpenVPNSettings(
-        username=username_for_user(user_id),
+        username=username_for_user(username),
         password=password,
         max_concurrent_connections=limit,
     )
     return proxy_settings
-
-
-def assign_openvpn_usernames(users: Iterable) -> None:
-    """Give every user that holds an OpenVPN password its username, once the row has its id.
-
-    A credential is only complete with both parts, so this runs between the insert (which gives the
-    id) and the first node sync. It never touches a user without a password, and never renames one
-    that already has the panel's name for its id.
-    """
-    for user in users:
-        settings = (user.proxy_settings or {}).get("openvpn")
-        if not isinstance(settings, dict) or not settings.get("password"):
-            continue
-        expected = username_for_user(user.id)
-        if settings.get("username") != expected:
-            user.proxy_settings = {**user.proxy_settings, "openvpn": {**settings, "username": expected}}

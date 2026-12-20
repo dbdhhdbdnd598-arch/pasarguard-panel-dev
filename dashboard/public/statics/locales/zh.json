@@ -4063,7 +4063,7 @@
     "proxySettings.mtprotoLimitPlaceholder": "核心默认值",
     "proxySettings.mtprotoLimitInvalid": "必须是 0 到 4294967295 之间的整数",
     "proxySettings.mtprotoLimitsHint": "留空则使用 MTProto 核心的设置。限制在每个节点上分别生效。",
-    "proxySettings.openvpnHint": "此处显示当前密码。留空则保留，或生成新密码；用户在自己的 .ovpn 文件中收到登录凭据。",
+    "proxySettings.openvpnHint": "OpenVPN 用户名就是该用户自己的用户名。此处显示当前密码：留空则保留，或生成新密码。用户名超过 64 个字符时，在缩短之前无法使用 OpenVPN。",
     "proxySettings.openvpnPassword": "OpenVPN 密码",
     "proxySettings.openvpnPasswordPlaceholder": "留空则保留当前密码",
     "proxySettings.openvpnPasswordPlaceholderNew": "留空则在保存时生成",

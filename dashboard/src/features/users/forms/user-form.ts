@@ -53,8 +53,8 @@ export const mtprotoSettingsSchema = z.object({
   max_tcp_conns: mtprotoLimitSchema.optional(),
   max_unique_ips: mtprotoLimitSchema.optional(),
 })
-// The panel names the user (pg-<id>), so the form only carries the password and the limit. An empty password keeps
-// the stored one (a new user gets a generated one). The limit is the backend's: 0 means unlimited.
+// The OpenVPN username is the user's own username, so the form only carries the password and the limit. An empty
+// password keeps the stored one (a new user gets a generated one). The limit is the backend's: 0 means unlimited.
 export const openVpnSettingsSchema = z.object({
   password: z
     .string()
