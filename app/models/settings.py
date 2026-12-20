@@ -216,6 +216,17 @@ class SubRule(BaseModel):
     response_headers: dict[str, Any] = Field(default_factory=dict)
 
 
+# The first rule of a new panel, and the one added to settings stored before it existed: an OpenVPN app that
+# fetches the bare subscription link must get its .ovpn, never the v2ray subscription. It matches "OpenVPN"
+# wherever it appears in the user agent, so it has to come before every other rule.
+OPENVPN_RULE = SubRule(pattern="(?i)openvpn", target=ConfigFormat.openvpn)
+# A user agent that is OpenVPN's and nothing else's, to tell a rule that already serves the app from one that
+# merely happens to target the format.
+_OPENVPN_USER_AGENT = "OpenVPN Connect"
+# And one that is no OpenVPN's: a rule that matches both is a catch-all, which says nothing about the app.
+_OTHER_USER_AGENT = "v2rayNG"
+
+
 class SubFormatEnable(BaseModel):
     links: bool = Field(default=True)
     links_base64: bool = Field(default=True)
@@ -372,6 +383,26 @@ class Subscription(BaseModel):
                 platform_recommended[recommendation_key] = app.name
 
         return v
+
+    def with_default_rules(self) -> Subscription:
+        """These settings with the rules every panel serves, added when the stored ones predate them.
+
+        Applied where the settings are read for use, not where they are stored: what an admin saved stays
+        exactly as they saved it. A rule is added only when the stored list has no rule of its own for that
+        client, so an admin who retargeted or narrowed the default is left alone. A catch-all matches every
+        agent, so it does not count: the rule has to be one that answers OpenVPN and not other apps.
+        """
+        if any(
+            rule.target == OPENVPN_RULE.target
+            or "openvpn" in rule.pattern.lower()
+            or (
+                re.match(rule.pattern, _OPENVPN_USER_AGENT, re.IGNORECASE)
+                and not re.match(rule.pattern, _OTHER_USER_AGENT)
+            )
+            for rule in self.rules
+        ):
+            return self
+        return self.model_copy(update={"rules": [OPENVPN_RULE, *self.rules]})
 
 
 class HWIDSettings(BaseModel):
