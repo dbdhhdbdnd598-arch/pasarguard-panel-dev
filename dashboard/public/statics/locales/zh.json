@@ -429,7 +429,24 @@
         }
       },
       "resetToDefault": "重置为默认",
-      "resetToDefaultSuccess": "订阅规则已重置为默认"
+      "resetToDefaultSuccess": "订阅规则已重置为默认",
+      "page": {
+        "title": "订阅页面",
+        "description": "订阅页面展示的自有内容。留空即保持默认。",
+        "brandName": "店铺名称",
+        "brandNamePlaceholder": "你的店铺",
+        "brandNameDescription": "显示在订阅页面顶部。",
+        "logoUrl": "Logo 地址",
+        "logoUrlDescription": "页面通过 https 加载的图片。",
+        "brandColor": "品牌色",
+        "brandColorDescription": "CSS 颜色，例如 #7c3aed，用于按钮和高亮。",
+        "tagline": "标语",
+        "taglineDescription": "名称下方的一行。",
+        "expired": "到期提示",
+        "expiredDescription": "订阅到期时代替配置显示。",
+        "footer": "页脚",
+        "footerDescription": "页面最后一行，例如支持信息。"
+      }
     },
     "hwid": {
       "title": "硬件 ID",

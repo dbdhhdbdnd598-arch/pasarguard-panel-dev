@@ -325,7 +325,47 @@ def validate_custom_variables(value: list[CustomVariable]) -> list[CustomVariabl
     return value
 
 
+class PageBrand(BaseModel):
+    """What a subscription page shows as its own: the shop's name, logo and colour.
+
+    Every field is optional and empty by default, so a page that reads it falls back to the panel's name
+    when the admin set none. The logo must be an http(s) URL the page can load, and the colour a CSS hex
+    colour, so neither can carry markup into the page.
+    """
+
+    name: str = Field(default="", max_length=64)
+    logo_url: str = Field(default="", max_length=1024)
+    brand_color: str = Field(default="", max_length=9)
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo_url(cls, value: str) -> str:
+        value = value.strip()
+        if value and not re.match(r"^https?://[^\s]+$", value):
+            raise ValueError("logo_url must be an http(s) URL")
+        return value
+
+    @field_validator("brand_color")
+    @classmethod
+    def validate_brand_color(cls, value: str) -> str:
+        value = value.strip()
+        if value and not re.fullmatch(r"#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}", value):
+            raise ValueError("brand_color must be a CSS hex colour such as #7c3aed")
+        return value
+
+
+class PageTexts(BaseModel):
+    """The words a subscription page says in its own voice. Empty by default: the page then uses its own."""
+
+    tagline: str = Field(default="", max_length=256)
+    footer: str = Field(default="", max_length=512)
+    expired: str = Field(default="", max_length=512)
+
+
 class Subscription(BaseModel):
+    # What a custom subscription page shows as its own; see PageBrand and PageTexts.
+    page_brand: PageBrand = Field(default_factory=PageBrand)
+    page_texts: PageTexts = Field(default_factory=PageTexts)
     url_prefix: str = Field(default="")
     update_interval: int = Field(default=12)
     support_url: str = Field(default="https://t.me/")

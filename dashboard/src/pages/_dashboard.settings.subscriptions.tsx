@@ -4,6 +4,7 @@ import { SubscriptionApplicationsSection } from '@/features/subscriptions/compon
 import { SubscriptionCustomVariablesSection } from '@/features/subscriptions/components/subscription-custom-variables-section'
 import { SubscriptionFormActions } from '@/features/subscriptions/components/subscription-form-actions'
 import { SubscriptionGeneralSettingsSection } from '@/features/subscriptions/components/subscription-general-settings-section'
+import { SubscriptionPageSection } from '@/features/subscriptions/components/subscription-page-section'
 import { SubscriptionManualFormatsSection } from '@/features/subscriptions/components/subscription-manual-formats-section'
 import { SubscriptionResponseHeadersSection } from '@/features/subscriptions/components/subscription-response-headers-section'
 import { SubscriptionRulesSection } from '@/features/subscriptions/components/subscription-rules-section'
@@ -41,6 +42,8 @@ export default function SubscriptionSettings() {
       clients_limit: 10,
       support_url: '',
       profile_title: '',
+      page_brand: { name: '', logo_url: '', brand_color: '' },
+      page_texts: { tagline: '', footer: '', expired: '' },
       announce: '',
       announce_url: '',
       allow_browser_config: true,
@@ -129,6 +132,16 @@ export default function SubscriptionSettings() {
         clients_limit: subscriptionData.clients_limit ?? 10,
         support_url: subscriptionData.support_url || '',
         profile_title: subscriptionData.profile_title || '',
+        page_brand: {
+          name: subscriptionData.page_brand?.name || '',
+          logo_url: subscriptionData.page_brand?.logo_url || '',
+          brand_color: subscriptionData.page_brand?.brand_color || '',
+        },
+        page_texts: {
+          tagline: subscriptionData.page_texts?.tagline || '',
+          footer: subscriptionData.page_texts?.footer || '',
+          expired: subscriptionData.page_texts?.expired || '',
+        },
         announce: subscriptionData.announce || '',
         announce_url: subscriptionData.announce_url || '',
         allow_browser_config: subscriptionData.allow_browser_config ?? true,
@@ -217,6 +230,16 @@ export default function SubscriptionSettings() {
           url_prefix: data.url_prefix?.trim() || undefined,
           support_url: data.support_url?.trim() || undefined,
           profile_title: data.profile_title?.trim() || undefined,
+          page_brand: {
+            name: data.page_brand?.name?.trim() || '',
+            logo_url: data.page_brand?.logo_url?.trim() || '',
+            brand_color: data.page_brand?.brand_color?.trim() || '',
+          },
+          page_texts: {
+            tagline: data.page_texts?.tagline?.trim() || '',
+            footer: data.page_texts?.footer?.trim() || '',
+            expired: data.page_texts?.expired?.trim() || '',
+          },
           announce: data.announce?.trim() || undefined,
           announce_url: data.announce_url?.trim() || undefined,
           external_links: (data.external_links || []).map(link => link.trim()).filter(Boolean),
@@ -293,6 +316,16 @@ export default function SubscriptionSettings() {
         clients_limit: subscriptionData.clients_limit ?? 10,
         support_url: subscriptionData.support_url || '',
         profile_title: subscriptionData.profile_title || '',
+        page_brand: {
+          name: subscriptionData.page_brand?.name || '',
+          logo_url: subscriptionData.page_brand?.logo_url || '',
+          brand_color: subscriptionData.page_brand?.brand_color || '',
+        },
+        page_texts: {
+          tagline: subscriptionData.page_texts?.tagline || '',
+          footer: subscriptionData.page_texts?.footer || '',
+          expired: subscriptionData.page_texts?.expired || '',
+        },
         announce: subscriptionData.announce || '',
         announce_url: subscriptionData.announce_url || '',
         allow_browser_config: subscriptionData.allow_browser_config ?? true,
@@ -378,6 +411,7 @@ export default function SubscriptionSettings() {
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-6 p-4 sm:space-y-8 sm:py-6 lg:space-y-10 lg:py-8">
           <SubscriptionGeneralSettingsSection form={form} />
+          <SubscriptionPageSection form={form} />
 
           <Separator className="my-3" />
 

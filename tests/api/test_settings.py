@@ -168,3 +168,67 @@ def test_subscription_external_links_round_trip(access_token):
             json={"subscription": original_subscription},
         )
         assert restore_response.status_code == status.HTTP_200_OK
+
+
+# --- the subscription page's brand and texts: what a custom subscription page shows (mini-phase 20) ---
+#
+# The settings getter caches in-process and the test client runs each request on its own loop, so a
+# save's own refresh does not reach a later read in the same test: every test here reads cold.
+
+
+def _subscription(access_token) -> dict:
+    from app.settings import subscription_settings
+
+    subscription_settings.clear()
+    return client.get("/api/settings", headers=auth_headers(access_token)).json()["subscription"]
+
+
+def _put_subscription(access_token, **subscription_fields):
+    current = _subscription(access_token)
+    return client.put(
+        "/api/settings",
+        headers=auth_headers(access_token),
+        json={"subscription": {**current, **subscription_fields}},
+    )
+
+
+def test_the_page_brand_is_saved_and_read_back(access_token, disable_cache):
+    original = _subscription(access_token)["page_brand"]
+    brand = {"name": "وصل", "logo_url": "https://cdn.example.com/logo.png", "brand_color": "#7c3aed"}
+    try:
+        saved = _put_subscription(access_token, page_brand=brand)
+        assert saved.status_code == 200, saved.text[:300]
+        assert _subscription(access_token)["page_brand"] == brand
+    finally:
+        _put_subscription(access_token, page_brand=original)
+
+
+def test_the_page_texts_are_saved_and_read_back(access_token, disable_cache):
+    original = _subscription(access_token)["page_texts"]
+    texts = {
+        "tagline": "اینترنت بدون محدودیت",
+        "footer": "سوالی داری؟ به پشتیبانی پیام بده",
+        "expired": "اشتراک شما تمام شده است. برای تمدید با پشتیبانی در تماس باشید.",
+    }
+    try:
+        assert _put_subscription(access_token, page_texts=texts).status_code == 200
+        assert _subscription(access_token)["page_texts"] == texts
+    finally:
+        _put_subscription(access_token, page_texts=original)
+
+
+def test_a_bad_brand_value_is_refused(access_token, disable_cache):
+    for bad in (
+        {"brand_color": "red"},
+        {"brand_color": "#zzzzzz"},
+        {"logo_url": "javascript:alert(1)"},
+        {"logo_url": "not a url"},
+        {"name": "x" * 65},
+    ):
+        response = _put_subscription(access_token, page_brand=bad)
+        assert response.status_code == 422, (bad, response.text[:200])
+
+
+def test_the_page_brand_defaults_are_empty_so_a_page_falls_back(access_token, disable_cache):
+    read = _subscription(access_token)["page_brand"]
+    assert read["name"] == "" and read["logo_url"] == "" and read["brand_color"] == ""

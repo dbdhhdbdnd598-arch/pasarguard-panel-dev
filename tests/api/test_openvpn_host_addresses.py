@@ -343,3 +343,32 @@ def test_the_raw_info_gives_the_page_each_hosts_ovpn_link(access_token, core, ta
         (ADDRESS_A.encode(), b"1194", b"udp"),
         (ADDRESS_B.encode(), b"1194", b"udp"),
     ]
+
+
+# --- the subscription page's brand and texts come to /raw beside the OpenVPN block (mini-phase 20) ---
+
+
+def test_the_raw_subscription_gives_the_page_the_brand_and_texts(
+    access_token, core, tags, disable_cache, mock_settings
+):
+    """A custom subscription page reads /raw: it gets the brand and the texts there, beside the user."""
+    from tests.api.test_settings import _put_subscription
+
+    subscription = mock_settings["subscription"]
+    saved_brand, saved_texts = subscription.get("page_brand"), subscription.get("page_texts")
+    brand = {"name": "وصل", "logo_url": "https://cdn.example.com/logo.png", "brand_color": "#7c3aed"}
+    texts = {"tagline": "T", "footer": "F", "expired": "E"}
+    host = _create_host(access_token, tags)
+    user = _user_with(access_token, tags, host)
+    # tests/api mocks app.settings.get_settings to a snapshot built from this dict (see conftest.mock_settings).
+    # The PUT reloads the settings caches from that snapshot, so the change goes into the dict in place, the
+    # way test_user.py does it: replacing the whole section would leave the snapshot pointing at the old one.
+    subscription["page_brand"], subscription["page_texts"] = brand, texts
+    try:
+        assert _put_subscription(access_token, page_brand=brand, page_texts=texts).status_code == 200
+        body = client.get(f"{user['subscription_url']}/raw").json()["body"]
+        assert body["page"] == {"brand": brand, "texts": texts}
+    finally:
+        _cleanup(access_token, user)
+        subscription["page_brand"], subscription["page_texts"] = saved_brand or {}, saved_texts or {}
+        _put_subscription(access_token, page_brand=saved_brand or {}, page_texts=saved_texts or {})

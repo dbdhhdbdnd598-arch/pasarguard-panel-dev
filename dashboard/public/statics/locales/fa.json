@@ -313,7 +313,24 @@
         }
       },
       "resetToDefault": "بازگشت به پیش‌فرض",
-      "resetToDefaultSuccess": "قوانین اشتراک به پیش‌فرض بازنشانی شد"
+      "resetToDefaultSuccess": "قوانین اشتراک به پیش‌فرض بازنشانی شد",
+      "page": {
+        "title": "صفحهٔ اشتراک",
+        "description": "چیزهایی که صفحهٔ اشتراک به‌عنوان مال شما نشان می‌دهد. فیلد خالی یعنی مقدار پیش‌فرض بماند.",
+        "brandName": "اسم فروشگاه",
+        "brandNamePlaceholder": "فروشگاه شما",
+        "brandNameDescription": "بالای صفحهٔ اشتراک نشان داده می‌شود.",
+        "logoUrl": "آدرس لوگو",
+        "logoUrlDescription": "تصویری که صفحه با https بار می‌کند.",
+        "brandColor": "رنگ برند",
+        "brandColorDescription": "یک رنگ CSS مثل ‎#7c3aed برای دکمه‌ها و هایلایت‌ها.",
+        "tagline": "تگ‌لاین",
+        "taglineDescription": "یک خط زیر اسم.",
+        "expired": "پیام اتمام اشتراک",
+        "expiredDescription": "به‌جای کانفیگ‌ها وقتی اشتراک تمام شده نشان داده می‌شود.",
+        "footer": "متن پایین صفحه",
+        "footerDescription": "آخرین خط صفحه، مثلاً متن پشتیبانی."
+      }
     },
     "hwid": {
       "title": "شناسه سخت‌افزار",

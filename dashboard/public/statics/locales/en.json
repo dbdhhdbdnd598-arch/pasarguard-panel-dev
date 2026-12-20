@@ -509,7 +509,24 @@
         }
       },
       "resetToDefault": "Reset to Default",
-      "resetToDefaultSuccess": "Subscription rules reset to default"
+      "resetToDefaultSuccess": "Subscription rules reset to default",
+      "page": {
+        "title": "Subscription page",
+        "description": "What your subscription page shows as its own. Leave a field empty to keep the default.",
+        "brandName": "Shop name",
+        "brandNamePlaceholder": "Your shop",
+        "brandNameDescription": "Shown at the top of the subscription page.",
+        "logoUrl": "Logo URL",
+        "logoUrlDescription": "An image the page loads over https.",
+        "brandColor": "Brand colour",
+        "brandColorDescription": "A CSS colour such as #7c3aed, used for buttons and highlights.",
+        "tagline": "Tagline",
+        "taglineDescription": "One line under the name.",
+        "expired": "Expired message",
+        "expiredDescription": "Shown instead of the configs when the subscription has ended.",
+        "footer": "Footer",
+        "footerDescription": "The last line of the page, support text for instance."
+      }
     },
     "hwid": {
       "title": "HWID",

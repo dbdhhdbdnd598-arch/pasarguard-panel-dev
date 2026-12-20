@@ -923,6 +923,11 @@ class SubscriptionOperation(BaseOperation):
         return {
             "user": SubscriptionUserResponse.model_validate(user),
             "links": links,
+            # What a custom subscription page shows as its own: the brand and the texts the admin set.
+            "page": {
+                "brand": sub_settings.page_brand.model_dump(),
+                "texts": sub_settings.page_texts.model_dump(),
+            },
             "announce": formatted_announce,
             "announce_url": self._format_announce_url(sub_settings, format_variables),
             # The recommended applications are the admin's own setting: nothing is added to them.

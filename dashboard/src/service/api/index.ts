@@ -2256,6 +2256,34 @@ export interface OwnerUpgradeRequest {
   username: string;
 }
 
+/**
+ * What a subscription page shows as its own: the shop's name, logo and colour.
+ *
+ * Every field is optional and empty by default, so a page that reads it falls back to the panel's name
+ * when the admin set none. The logo must be an http(s) URL the page can load, and the colour a CSS hex
+ * colour, so neither can carry markup into the page.
+ */
+export interface PageBrand {
+  /** @maxLength 64 */
+  name?: string;
+  /** @maxLength 1024 */
+  logo_url?: string;
+  /** @maxLength 9 */
+  brand_color?: string;
+}
+
+/**
+ * The words a subscription page says in its own voice. Empty by default: the page then uses its own.
+ */
+export interface PageTexts {
+  /** @maxLength 256 */
+  tagline?: string;
+  /** @maxLength 512 */
+  footer?: string;
+  /** @maxLength 512 */
+  expired?: string;
+}
+
 export type PasskeyAuthenticationRequestCredential = { [key: string]: unknown };
 
 export interface PasskeyAuthenticationRequest {
@@ -2489,6 +2517,8 @@ export interface SubFormatEnable {
 export type SubscriptionResponseHeaders = { [key: string]: unknown };
 
 export interface Subscription {
+  page_brand?: PageBrand;
+  page_texts?: PageTexts;
   url_prefix?: string;
   update_interval?: number;
   support_url?: string;
@@ -21410,6 +21440,219 @@ export function useUserSubscriptionOpenvpnTcp<TData = Awaited<ReturnType<typeof 
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getUserSubscriptionOpenvpnTcpQueryOptions(token,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUserSubscriptionOpenvpnHostUrl = (token: string,
+    hostId: number,) => {
+
+
+
+
+  return `/sub/${token}/openvpn/host/${hostId}`
+}
+
+/**
+ * One host's own ``.ovpn`` for the user: the single file the zip of all hosts holds for that host.
+ * Served like ``/openvpn``, so a VPN app imports it from the URL; 404 for a host the user cannot reach.
+ * @summary User Subscription Openvpn Host
+ */
+export const userSubscriptionOpenvpnHost = async (token: string,
+    hostId: number, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUserSubscriptionOpenvpnHostUrl(token,hostId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getUserSubscriptionOpenvpnHostQueryKey = (token: string,
+    hostId: number,) => {
+    return [
+    `/sub/${token}/openvpn/host/${hostId}`
+    ] as const;
+    }
+
+
+export const getUserSubscriptionOpenvpnHostQueryOptions = <TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError = ErrorType<HTTPValidationError>>(token: string,
+    hostId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getUserSubscriptionOpenvpnHostQueryKey(token,hostId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>> = ({ signal }) => userSubscriptionOpenvpnHost(token,hostId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: token !== null && token !== undefined && hostId !== null && hostId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type UserSubscriptionOpenvpnHostQueryResult = NonNullable<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>>
+export type UserSubscriptionOpenvpnHostQueryError = ErrorType<HTTPValidationError>
+
+
+export function useUserSubscriptionOpenvpnHost<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    hostId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>,
+          TError,
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUserSubscriptionOpenvpnHost<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    hostId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>,
+          TError,
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUserSubscriptionOpenvpnHost<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    hostId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary User Subscription Openvpn Host
+ */
+
+export function useUserSubscriptionOpenvpnHost<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    hostId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnHost>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getUserSubscriptionOpenvpnHostQueryOptions(token,hostId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUserSubscriptionTelegramUrl = (token: string,) => {
+
+
+
+
+  return `/sub/${token}/telegram`
+}
+
+/**
+ * The user's Telegram proxy links alone, one per line; 404 when the user has none.
+ * @summary User Subscription Telegram
+ */
+export const userSubscriptionTelegram = async (token: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUserSubscriptionTelegramUrl(token),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getUserSubscriptionTelegramQueryKey = (token: string,) => {
+    return [
+    `/sub/${token}/telegram`
+    ] as const;
+    }
+
+
+export const getUserSubscriptionTelegramQueryOptions = <TData = Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError = ErrorType<HTTPValidationError>>(token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getUserSubscriptionTelegramQueryKey(token);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof userSubscriptionTelegram>>> = ({ signal }) => userSubscriptionTelegram(token, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: token !== null && token !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type UserSubscriptionTelegramQueryResult = NonNullable<Awaited<ReturnType<typeof userSubscriptionTelegram>>>
+export type UserSubscriptionTelegramQueryError = ErrorType<HTTPValidationError>
+
+
+export function useUserSubscriptionTelegram<TData = Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError = ErrorType<HTTPValidationError>>(
+ token: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof userSubscriptionTelegram>>,
+          TError,
+          Awaited<ReturnType<typeof userSubscriptionTelegram>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUserSubscriptionTelegram<TData = Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError = ErrorType<HTTPValidationError>>(
+ token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof userSubscriptionTelegram>>,
+          TError,
+          Awaited<ReturnType<typeof userSubscriptionTelegram>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUserSubscriptionTelegram<TData = Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError = ErrorType<HTTPValidationError>>(
+ token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary User Subscription Telegram
+ */
+
+export function useUserSubscriptionTelegram<TData = Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError = ErrorType<HTTPValidationError>>(
+ token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionTelegram>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getUserSubscriptionTelegramQueryOptions(token,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

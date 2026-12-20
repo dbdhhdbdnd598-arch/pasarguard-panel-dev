@@ -103,6 +103,22 @@ export const subscriptionSchema = z.object({
   clients_limit: z.number().int().optional(),
   support_url: z.string().url('Please enter a valid URL').optional().or(z.literal('')),
   profile_title: z.string().optional(),
+  // What a custom subscription page shows as its own (mini-phase 20). Every field may be empty: a page
+  // then falls back to its own wording and to the panel's name.
+  page_brand: z
+    .object({
+      name: z.string().max(64, 'Name must be 64 characters or less').optional(),
+      logo_url: z.string().max(1024).optional(),
+      brand_color: z.string().max(9).optional(),
+    })
+    .optional(),
+  page_texts: z
+    .object({
+      tagline: z.string().max(256, 'Tagline must be 256 characters or less').optional(),
+      footer: z.string().max(512, 'Footer must be 512 characters or less').optional(),
+      expired: z.string().max(512, 'Expired text must be 512 characters or less').optional(),
+    })
+    .optional(),
   announce: z.string().max(128, 'Announcement must be 128 characters or less').optional(),
   announce_url: z.string().optional().or(z.literal('')),
   allow_browser_config: z.boolean().optional(),
