@@ -1,7 +1,49 @@
+import type { TFunction } from 'i18next'
 import { $fetch } from '@/service/http'
 import { parseTelegramProxyLink } from '@/utils/telegram-proxy-link'
 
 export type SubscriptionContentFormat = 'links' | 'links_base64' | 'xray' | 'wireguard' | 'sing_box' | 'clash' | 'clash_meta' | 'outline'
+
+export interface SubscriptionDialogItem {
+  config: string
+  name: string
+  address: string | null
+  /** Set for the OpenVPN entry: its "config" is a link to a zip, so its buttons say "Copy link", not "Copy Config". */
+  isLink?: boolean
+}
+
+/**
+ * What the subscription dialog lists: the OpenVPN link first, as one entry, then the user's share links. The
+ * OpenVPN zip carries the user's credentials for every core at once, so it is one entry and not one per core.
+ */
+export const buildSubscriptionDialogItems = (linksText: string, openVpnLink: string | undefined, t: TFunction): SubscriptionDialogItem[] => {
+  const links: SubscriptionDialogItem[] = linksText
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .map(config => {
+      const telegramProxy = parseTelegramProxyLink(config)
+      const fallbackName = !telegramProxy
+        ? t('subscriptionModal.unknownConfig', { defaultValue: 'Unknown Config' })
+        : telegramProxy.kind === 'webproxy'
+          ? t('subscriptionModal.telegramWebProxy', { defaultValue: 'Telegram WEB proxy' })
+          : t('subscriptionModal.telegramProxy', { defaultValue: 'Telegram proxy' })
+      return {
+        config,
+        name: extractNameFromConfigUrl(config) || fallbackName,
+        address: extractAddressFromConfigUrl(config),
+      }
+    })
+  if (!openVpnLink) return links
+  return [
+    {
+      config: openVpnLink,
+      name: t('subscriptionModal.openvpn', { defaultValue: 'OpenVPN (.zip)' }),
+      address: extractAddressFromConfigUrl(openVpnLink),
+      isLink: true,
+    },
+    ...links,
+  ]
+}
 
 const WIREGUARD_PROTOCOL = 'wireguard://'
 const TEXT_FILE_MIME_TYPE = 'text/plain;charset=utf-8'
