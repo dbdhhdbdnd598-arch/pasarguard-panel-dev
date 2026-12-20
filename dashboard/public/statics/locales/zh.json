@@ -1965,6 +1965,8 @@
       "overrides": {
         "title": "客户端覆盖",
         "hint": "可选。留空则保持 OpenVPN 默认值。加密与认证等服务器设置来自核心。",
+        "protocol": "传输协议",
+        "protocolInbound": "与 inbound 相同",
         "tunMtu": "隧道 MTU",
         "mssfix": "MSS 修正",
         "renegSec": "密钥重协商（秒）",

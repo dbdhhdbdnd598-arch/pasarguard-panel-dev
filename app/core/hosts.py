@@ -283,7 +283,11 @@ async def _prepare_subscription_inbound_data(
             protocol=protocol,
             address=list(host.address) if host.address else ["{SERVER_IP}"],
             port=[host.port] if host.port else [inbound_config["listen_port"]],
-            network=inbound_config.get("network", "udp"),
+            # The inbound's transport, unless the admin gave the host its own: a host is as free as any other.
+            network=(
+                host.openvpn_overrides.protocol if host.openvpn_overrides and host.openvpn_overrides.protocol else None
+            )
+            or inbound_config.get("network", "udp"),
             tls_config=TLSConfig(tls="tls"),
             transport_config=TCPTransportConfig(path="", host=[]),
             mux_settings=None,

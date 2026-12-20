@@ -603,6 +603,7 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
           for (const key of ['remote_random', 'float', 'persist_tun', 'persist_key', 'route_nopull'] as const) {
             if (ov[key] === true) next[key] = true
           }
+          if (ov.protocol === 'udp' || ov.protocol === 'tcp') next.protocol = ov.protocol
           payload.openvpn_overrides = Object.keys(next).length > 0 ? next : undefined
         } else {
           payload.openvpn_overrides = undefined

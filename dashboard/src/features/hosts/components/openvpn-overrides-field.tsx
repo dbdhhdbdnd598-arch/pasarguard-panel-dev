@@ -1,6 +1,7 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import type { HostFormValues } from '@/features/hosts/forms/host-form'
 import { useTranslation } from 'react-i18next'
@@ -71,6 +72,31 @@ export const OpenVpnOverridesField = ({ form }: OpenVpnOverridesFieldProps) => {
                 'Optional. Leave a field empty to keep OpenVPN defaults. Server settings such as cipher and auth come from the core.',
             })}
           </p>
+          <FormField
+            control={form.control}
+            name="openvpn_overrides.protocol"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('hostsDialog.openvpn.overrides.protocol', { defaultValue: 'Transport' })}</FormLabel>
+                <Select
+                  value={field.value ?? '__inbound'}
+                  onValueChange={(value) => field.onChange(value === '__inbound' ? null : value)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__inbound">
+                      {t('hostsDialog.openvpn.overrides.protocolInbound', { defaultValue: "The inbound's" })}
+                    </SelectItem>
+                    <SelectItem value="udp">UDP</SelectItem>
+                    <SelectItem value="tcp">TCP</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {numberField(form, 'tun_mtu', t('hostsDialog.openvpn.overrides.tunMtu', { defaultValue: 'Tunnel MTU' }), '1500')}
             {numberField(form, 'mssfix', t('hostsDialog.openvpn.overrides.mssfix', { defaultValue: 'MSS fix' }), '1360')}

@@ -2003,6 +2003,8 @@
       "overrides": {
         "title": "Client overrides",
         "hint": "Optional. Leave a field empty to keep OpenVPN defaults. Server settings such as cipher and auth come from the core.",
+        "protocol": "Transport",
+        "protocolInbound": "The inbound's",
         "tunMtu": "Tunnel MTU",
         "mssfix": "MSS fix",
         "renegSec": "Key renegotiation (s)",

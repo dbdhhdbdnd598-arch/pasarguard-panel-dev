@@ -908,6 +908,10 @@ class OpenVPNHostOverrides(BaseModel):
     writes nothing and the client keeps OpenVPN's default.
     """
 
+    # The transport the client is told to use. Unset means the inbound's. An admin may set it to anything
+    # OpenVPN can write, right or wrong: a tcp host on a udp-only server simply will not connect, which is
+    # the admin's to find out, as with any other host.
+    protocol: Literal["udp", "tcp"] | None = None
     # strict: a bool is an int in Python, so True would otherwise be saved as 1.
     tun_mtu: int | None = Field(default=None, ge=576, le=65535, strict=True)
     mssfix: int | None = Field(default=None, ge=576, le=65535, strict=True)
@@ -923,11 +927,18 @@ class OpenVPNHostOverrides(BaseModel):
     route_nopull: bool = Field(default=False, strict=True)
 
     @field_validator(
-        "tun_mtu", "mssfix", "reneg_sec", "connect_retry", "connect_timeout", "ping_restart", mode="before"
+        "protocol",
+        "tun_mtu",
+        "mssfix",
+        "reneg_sec",
+        "connect_retry",
+        "connect_timeout",
+        "ping_restart",
+        mode="before",
     )
     @classmethod
     def blank_to_none(cls, value):
-        """The dashboard sends an emptied number field as "" or None: both mean unset. ``0`` is a value
+        """The dashboard sends an emptied field as "" or None: both mean unset. ``0`` is a value
         (it is refused by the bounds, as OpenVPN refuses it), never "unset"."""
         if value is None or (isinstance(value, str) and value.strip() == ""):
             return None

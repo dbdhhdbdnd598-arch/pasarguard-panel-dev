@@ -960,6 +960,14 @@ export interface WireGuardHostOverrides {
   dns?: string[] | null;
 }
 
+export type OpenVPNHostOverridesProtocol = typeof OpenVPNHostOverridesProtocol[keyof typeof OpenVPNHostOverridesProtocol] | null;
+
+
+export const OpenVPNHostOverridesProtocol = {
+  udp: 'udp',
+  tcp: 'tcp',
+} as const;
+
 /**
  * Optional per-host values of the client's own behaviour, written into the host's .ovpn.
  *
@@ -968,6 +976,7 @@ export interface WireGuardHostOverrides {
  * writes nothing and the client keeps OpenVPN's default.
  */
 export interface OpenVPNHostOverrides {
+  protocol?: OpenVPNHostOverridesProtocol;
   tun_mtu?: number | null;
   mssfix?: number | null;
   reneg_sec?: number | null;

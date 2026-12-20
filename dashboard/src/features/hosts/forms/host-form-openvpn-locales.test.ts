@@ -4,6 +4,8 @@ defineLocaleKeySuite('OpenVPN host', /^hostsDialog\.openvpn\./, [
   'hostsDialog.openvpn.hint',
   'hostsDialog.openvpn.overrides.title',
   'hostsDialog.openvpn.overrides.hint',
+  'hostsDialog.openvpn.overrides.protocol',
+  'hostsDialog.openvpn.overrides.protocolInbound',
   'hostsDialog.openvpn.overrides.tunMtu',
   'hostsDialog.openvpn.overrides.mssfix',
   'hostsDialog.openvpn.overrides.renegSec',

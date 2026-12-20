@@ -1813,6 +1813,8 @@
       "overrides": {
         "title": "تنظیمات کلاینت",
         "hint": "اختیاری. فیلد خالی یعنی مقدار پیش‌فرض OpenVPN بماند. تنظیمات سرور مثل رمزنگاری و auth از هسته می‌آید.",
+        "protocol": "پروتکل",
+        "protocolInbound": "پروتکل inbound",
         "tunMtu": "MTU تونل",
         "mssfix": "اصلاح MSS",
         "renegSec": "زمان تمدید کلید (ثانیه)",

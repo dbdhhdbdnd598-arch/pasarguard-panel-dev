@@ -95,6 +95,7 @@ export interface HostFormValues {
   }
   // An OpenVPN host only: the client's own settings, written into its .ovpn. Every field optional.
   openvpn_overrides?: {
+    protocol?: 'udp' | 'tcp' | null
     tun_mtu?: number | null
     mssfix?: number | null
     reneg_sec?: number | null
@@ -605,6 +606,7 @@ export const HostFormSchema = z.object({
     .optional(),
   openvpn_overrides: z
     .object({
+      protocol: z.enum(['udp', 'tcp']).nullish(),
       tun_mtu: z.number().int().min(576).max(65535).nullish(),
       mssfix: z.number().int().min(576).max(65535).nullish(),
       reneg_sec: z.number().int().min(0).max(86400).nullish(),

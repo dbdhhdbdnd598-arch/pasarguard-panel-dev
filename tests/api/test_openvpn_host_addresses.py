@@ -20,12 +20,12 @@ from tests.api.helpers import (
     delete_user,
     unique_name,
 )
-from tests.api.test_subscription_openvpn import _create_openvpn_core_with_tcp
 
-TAG = "ovpn-udp"
-TCP_TAG = "ovpn-tcp"
 PORT = 1194
 TCP_PORT = 443
+# Tags of this file's own, made unique per test: in a run with parallel workers another test's fixture
+# holds inbounds tagged "ovpn-udp"/"ovpn-tcp" at the same time, and the prepared-host cache of a
+# multi-worker install would hand this user a host on that inbound as well.
 ADDRESS_A = "198.51.100.10"
 ADDRESS_B = "203.0.113.20"
 REMOTE = re.compile(rb"^remote (\S+) (\d+) (udp|tcp)$", re.MULTILINE)
@@ -33,9 +33,29 @@ REMOTE_TEXT = re.compile(r"^remote (\S+) (\d+) (udp|tcp)$", re.MULTILINE)  # the
 
 
 @pytest.fixture
-def core(access_token):
+def tags() -> tuple[str, str]:
+    return (unique_name("addr-udp"), unique_name("addr-tcp"))
+
+
+@pytest.fixture
+def core(access_token, tags):
+    """An OpenVPN core with a udp and a tcp instance on tags of this test's own."""
+    from tests.api.helpers import create_core
+
     clear_sub_config_cache()
-    core = _create_openvpn_core_with_tcp(access_token)
+    udp_tag, tcp_tag = tags
+    core = create_core(
+        access_token,
+        name=unique_name("openvpn"),
+        config={
+            "instances": [
+                {"tag": udp_tag, "protocol": "udp", "port": PORT, "network": "10.8.0.0/24"},
+                {"tag": tcp_tag, "protocol": "tcp", "port": TCP_PORT, "network": "10.9.0.0/24"},
+            ],
+            "pki": "generate",
+        },
+        type="openvpn",
+    )
     try:
         yield core
     finally:
@@ -43,7 +63,7 @@ def core(access_token):
         delete_core(access_token, core["id"])
 
 
-def _create_host(access_token, **fields) -> dict:
+def _create_host(access_token, tags, **fields) -> dict:
     response = client.post(
         "/api/host",
         headers=auth_headers(access_token),
@@ -51,7 +71,7 @@ def _create_host(access_token, **fields) -> dict:
             "remark": unique_name("ovpn_host"),
             "address": [ADDRESS_A],
             "port": PORT,
-            "inbound_tag": TAG,
+            "inbound_tag": tags[0],
             "priority": 1,
             **fields,
         },
@@ -60,9 +80,9 @@ def _create_host(access_token, **fields) -> dict:
     return response.json()
 
 
-def _user_with(access_token, *hosts) -> dict:
+def _user_with(access_token, tags, *hosts) -> dict:
     host_ids = [host["id"] for host in hosts]
-    group = create_group(access_token, inbound_tags=[TAG, TCP_TAG])
+    group = create_group(access_token, inbound_tags=list(tags))
     user = create_user(access_token, group_ids=[group["id"]])
     user["_cleanup"] = (group["id"], host_ids)
     return user
@@ -92,11 +112,11 @@ def _zip(body: bytes) -> dict[str, str]:
 # --- the bug: several addresses ---
 
 
-def test_a_host_with_two_addresses_gives_both_remotes_on_every_request(access_token, core):
+def test_a_host_with_two_addresses_gives_both_remotes_on_every_request(access_token, core, tags):
     """Before the fix each request picked one address at random; now both are there, in the same order, on
     every request, so the client can fail over between them."""
-    host = _create_host(access_token, address=[ADDRESS_B, ADDRESS_A])
-    user = _user_with(access_token, host)
+    host = _create_host(access_token, tags, address=[ADDRESS_B, ADDRESS_A])
+    user = _user_with(access_token, tags, host)
     try:
         profiles = {_get(user) for _ in range(6)}
 
@@ -109,9 +129,9 @@ def test_a_host_with_two_addresses_gives_both_remotes_on_every_request(access_to
         _cleanup(access_token, user)
 
 
-def test_a_host_with_two_addresses_gives_both_in_the_zip_in_one_file(access_token, core):
-    host = _create_host(access_token, address=[ADDRESS_B, ADDRESS_A])
-    user = _user_with(access_token, host)
+def test_a_host_with_two_addresses_gives_both_in_the_zip_in_one_file(access_token, core, tags):
+    host = _create_host(access_token, tags, address=[ADDRESS_B, ADDRESS_A])
+    user = _user_with(access_token, tags, host)
     try:
         files = _zip(_get(user, "openvpn/all"))
 
@@ -124,9 +144,9 @@ def test_a_host_with_two_addresses_gives_both_in_the_zip_in_one_file(access_toke
         _cleanup(access_token, user)
 
 
-def test_a_host_with_two_addresses_gives_both_in_the_cores_file_and_the_split_zip(access_token, core):
-    host = _create_host(access_token, address=[ADDRESS_B, ADDRESS_A])
-    user = _user_with(access_token, host)
+def test_a_host_with_two_addresses_gives_both_in_the_cores_file_and_the_split_zip(access_token, core, tags):
+    host = _create_host(access_token, tags, address=[ADDRESS_B, ADDRESS_A])
+    user = _user_with(access_token, tags, host)
     try:
         core_id = core["id"]
         assert REMOTE.findall(_get(user, query=f"?core={core_id}")) == [
@@ -142,9 +162,9 @@ def test_a_host_with_two_addresses_gives_both_in_the_cores_file_and_the_split_zi
         _cleanup(access_token, user)
 
 
-def test_a_one_address_host_still_gives_exactly_one_remote(access_token, core):
-    host = _create_host(access_token)
-    user = _user_with(access_token, host)
+def test_a_one_address_host_still_gives_exactly_one_remote(access_token, core, tags):
+    host = _create_host(access_token, tags)
+    user = _user_with(access_token, tags, host)
     try:
         assert REMOTE.findall(_get(user)) == [(ADDRESS_A.encode(), b"1194", b"udp")]
     finally:
@@ -164,9 +184,9 @@ ENDPOINTS = [
 # --- the model of this release: one host is one inbound, one port and one transport; several addresses ---
 
 
-def test_a_host_saved_with_two_addresses_gives_both_on_the_same_port_and_transport(access_token, core):
-    host = _create_host(access_token, address=[ADDRESS_B, ADDRESS_A], port=PORT)
-    user = _user_with(access_token, host)
+def test_a_host_saved_with_two_addresses_gives_both_on_the_same_port_and_transport(access_token, core, tags):
+    host = _create_host(access_token, tags, address=[ADDRESS_B, ADDRESS_A], port=PORT)
+    user = _user_with(access_token, tags, host)
 
     try:
         body = _get(user)
@@ -180,11 +200,11 @@ def test_a_host_saved_with_two_addresses_gives_both_on_the_same_port_and_transpo
     assert body.count(b"<connection>") == 2
 
 
-def test_the_hosts_port_is_written_for_every_address_and_the_transport_is_the_inbounds(access_token, core):
+def test_the_hosts_port_is_written_for_every_address_and_the_transport_is_the_inbounds(access_token, core, tags):
     """The host's own port wins over the instance's, and the transport is the inbound's: a host on the tcp
     inbound is reached over tcp on every one of its addresses."""
-    host = _create_host(access_token, address=[ADDRESS_A, ADDRESS_B], port=8443, inbound_tag=TCP_TAG)
-    user = _user_with(access_token, host)
+    host = _create_host(access_token, tags, address=[ADDRESS_A, ADDRESS_B], port=8443, inbound_tag=tags[1])
+    user = _user_with(access_token, tags, host)
 
     try:
         body = _get(user, "openvpn", "?variant=split")
@@ -197,9 +217,9 @@ def test_the_hosts_port_is_written_for_every_address_and_the_transport_is_the_in
     assert sorted(REMOTE_TEXT.findall(files[tcp_files[0]])) == [(ADDRESS_A, "8443", "tcp"), (ADDRESS_B, "8443", "tcp")]
 
 
-def test_the_zip_holds_one_file_for_the_host_with_every_address_in_it(access_token, core):
-    host = _create_host(access_token, address=[ADDRESS_A, ADDRESS_B])
-    user = _user_with(access_token, host)
+def test_the_zip_holds_one_file_for_the_host_with_every_address_in_it(access_token, core, tags):
+    host = _create_host(access_token, tags, address=[ADDRESS_A, ADDRESS_B])
+    user = _user_with(access_token, tags, host)
 
     try:
         files = _zip(_get(user, "openvpn/all"))
@@ -209,3 +229,37 @@ def test_the_zip_holds_one_file_for_the_host_with_every_address_in_it(access_tok
     assert [name for name in files if ADDRESS_A in files[name]] == [name for name in files if ADDRESS_B in files[name]]
     (the_file,) = [name for name in files if ADDRESS_A in files[name]]
     assert sorted(REMOTE_TEXT.findall(files[the_file])) == [(ADDRESS_A, "1194", "udp"), (ADDRESS_B, "1194", "udp")]
+
+
+# --- the host's transport is the admin's to set, right or wrong (an Xray host is no less free) ---
+
+
+def test_a_host_on_the_udp_inbound_whose_admin_chose_tcp_is_served_on_the_tcp_route(access_token, core, tags):
+    """The server listens udp there and will not answer; that is the admin's to find out. The panel's part
+    is to write what was asked and to put the host on the route of the transport it asked for."""
+    host = _create_host(access_token, tags, address=[ADDRESS_A], port=PORT, openvpn_overrides={"protocol": "tcp"})
+    user = _user_with(access_token, tags, host)
+
+    try:
+        response = client.get(f"{user['subscription_url']}/openvpn-tcp")
+        udp_response = client.get(f"{user['subscription_url']}/openvpn")
+    finally:
+        _cleanup(access_token, user)
+
+    assert response.status_code == status.HTTP_200_OK, response.text[:200]
+    assert REMOTE.findall(response.content) == [(ADDRESS_A.encode(), b"1194", b"tcp")]
+    assert re.search(rb"^proto tcp$", response.content, re.MULTILINE)
+    # the udp host of the core is on the udp route; this tcp host is not written as a udp remote anywhere
+    assert (ADDRESS_A.encode(), b"1194", b"udp") not in REMOTE.findall(udp_response.content)
+
+
+def test_a_host_saved_with_its_own_transport_reads_it_back(access_token, core, tags):
+    host = _create_host(access_token, tags, openvpn_overrides={"protocol": "tcp", "tun_mtu": 1400})
+
+    read = client.get(f"/api/host/{host['id']}", headers=auth_headers(access_token)).json()
+
+    try:
+        assert read["openvpn_overrides"]["protocol"] == "tcp"
+        assert read["openvpn_overrides"]["tun_mtu"] == 1400
+    finally:
+        client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))

@@ -7,7 +7,7 @@ import re
 import pytest
 from pydantic import ValidationError
 
-from app.models.host import BaseHost as HostMutation
+from app.models.host import BaseHost as HostMutation, OpenVPNHostOverrides
 from tests.test_openvpn_host_addresses import _conf, _host, _profile, _settings
 
 LINE = re.compile(r"^([a-z-]+)(?: (\S+))?$", re.MULTILINE)
@@ -46,13 +46,29 @@ def _block_directives(profile: str) -> dict[str, list[str]]:
 _HOST_KWARGS = ("tag", "network", "port", "addresses", "remark", "core_id", "ca", "tls")
 
 
+def _expand_remotes(host):
+    from app.subscription.openvpn import _expand
+
+    return _expand([(next(iter(host.address)), host)])
+
+
+def _block_remotes(profile: str) -> list[str]:
+    return [
+        f"remote {a} {p} {proto}" for a, p, proto in re.findall(r"^remote (\S+) (\d+) (\S+)$", profile, re.MULTILINE)
+    ]
+
+
 def _host_with(*args, **kwargs):
-    """A host with the given overrides set on it. The keyword arguments the host itself takes (``tag``,
+    """A host with the given overrides set on it, the way the pipeline would hand it over: the overrides
+    are validated by the host model and the host's own transport, when it chose one, is already its
+    ``network`` (that is what ``process_host`` does). The keyword arguments the host itself takes (``tag``,
     ``network``, ``port``, ``addresses``, ``remark``...) go to the host; every other one is an override."""
     host_kwargs = {k: v for k, v in kwargs.items() if k in _HOST_KWARGS}
     overrides = {k: v for k, v in kwargs.items() if k not in _HOST_KWARGS}
     host = _host(*args, **host_kwargs)
-    host.openvpn_overrides = overrides
+    host.openvpn_overrides = OpenVPNHostOverrides(**overrides).model_dump(exclude_none=True)
+    if "protocol" in host.openvpn_overrides:
+        host.network = host.openvpn_overrides["protocol"]
     return host
 
 
@@ -199,3 +215,45 @@ def test_the_overrides_of_one_host_are_not_written_into_another_hosts_file():
     assert "tun-mtu" not in _lines(files[theirs_file])
     assert "tun-mtu 1400" in files[mine_file] and re.search(r"^float$", files[mine_file], re.MULTILINE)
     assert "tun-mtu 1400" not in files[theirs_file] and not re.search(r"^float$", files[theirs_file], re.MULTILINE)
+
+
+# --- the host's transport: the owner's rule. A host is as free as an Xray host: the admin may set anything,
+# --- right or wrong; the panel writes it and never refuses it. ---
+
+
+def test_the_transport_is_the_inbounds_unless_the_host_sets_its_own():
+    udp_inbound = _host_with(network="udp")
+    assert {proto for _, _, proto, _ in _expand_remotes(udp_inbound)} == {"udp"}
+
+    tcp_on_udp_inbound = _host_with(network="udp", protocol="tcp")
+    assert {proto for _, _, proto, _ in _expand_remotes(tcp_on_udp_inbound)} == {"tcp"}
+
+
+def test_the_hosts_own_transport_decides_which_route_it_is_on():
+    """A host on the udp inbound whose admin chose tcp is served on the -tcp route, not on the default one."""
+    tcp_on_udp_inbound = _host_with(network="udp", protocol="tcp", remark="NL")
+
+    assert "remote" not in _profile(tcp_on_udp_inbound)  # default route is udp: this host is not on it
+    tcp = _profile(tcp_on_udp_inbound, protocol="tcp")
+    assert _block_remotes(tcp) == ["remote 198.51.100.1 1194 tcp"]
+
+
+def test_the_hosts_own_transport_names_its_zip_file_and_its_proto_line():
+    tcp_on_udp_inbound = _host_with(network="udp", protocol="tcp", remark="NL")
+
+    conf = _conf(variant="all")
+    conf.add("NL", list(tcp_on_udp_inbound.address), tcp_on_udp_inbound, _settings())
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(conf.render())) as archive:
+        (name,) = archive.namelist()
+        body = archive.read(name).decode()
+
+    assert name == "pg-42-openvpn-nl-tcp.ovpn"
+    assert re.search(r"^proto tcp$", body, re.MULTILINE)
+
+
+def test_a_transport_the_panel_cannot_write_is_refused_when_the_host_is_saved():
+    with pytest.raises(ValidationError):
+        HostMutation(remark="a", priority=1, openvpn_overrides={"protocol": "http"})
