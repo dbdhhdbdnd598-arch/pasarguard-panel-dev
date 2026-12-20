@@ -458,3 +458,43 @@ def test_editing_a_hosts_endpoints_changes_the_next_render():
         ("198.51.100.2", "443", "tcp"),
         ("vpn.example.net", "53", "udp"),
     ]
+
+
+# --- two hosts that share everything a name is built from ---
+
+
+def test_two_hosts_named_alike_on_one_inbound_never_share_a_zip_file():
+    """Two hosts can sit on the same inbound with different endpoints and the same remark: stem, transport
+    and tag are then all equal, so the tag cannot tell them apart. The host's id does, and both files are
+    in the zip. Before: the second file overwrote the first and one host was silently missing."""
+    first = _host(tag="ovpn-udp", endpoints=[UDP_ENDPOINT], remark="Netherlands")
+    first.id = 1
+    second = _host(
+        tag="ovpn-udp", endpoints=[{"address": "198.51.100.9", "port": 1194, "protocol": "udp"}], remark="Netherlands"
+    )
+    second.id = 2
+
+    files = _zip(first, second)
+
+    assert len(files) == 2
+    by_remote = {remote[0]: name for name, body in files.items() for remote in _remotes(body)}
+    # The tag is tried first and is the same for both, so the id is appended after it.
+    assert by_remote == {
+        "198.51.100.1": "pg-42-openvpn-netherlands-ovpn-udp-1.ovpn",
+        "198.51.100.9": "pg-42-openvpn-netherlands-ovpn-udp-2.ovpn",
+    }
+    assert len(set(files)) == 2
+
+
+def test_two_simple_hosts_named_alike_on_one_inbound_never_share_a_zip_file():
+    first = _host(tag="ovpn-udp", remark="Netherlands", addresses=["198.51.100.1"])
+    first.id = 1
+    second = _host(tag="ovpn-udp", remark="Netherlands", addresses=["198.51.100.9"])
+    second.id = 2
+
+    files = _zip(first, second)
+
+    assert sorted(files) == [
+        "pg-42-openvpn-netherlands-ovpn-udp-1-udp.ovpn",
+        "pg-42-openvpn-netherlands-ovpn-udp-2-udp.ovpn",
+    ]

@@ -360,20 +360,35 @@ def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], 
             return None
         return remotes_[0][2]
 
-    # A file name is (stem, transport). Two hosts that would take the same one are both given their tag, so
-    # no name depends on the order of the hosts. A host with endpoints has transport None, so two such hosts
-    # named alike collide with each other (and both take the tag), but never with a simple host's file.
-    claimed: dict[tuple[str, str | None], int] = {}
-    for inbound, remotes_ in hosts:
-        name = (stem_of(inbound), transport_of(remotes_))
-        claimed[name] = claimed.get(name, 0) + 1
+    # A file is named <user>-openvpn-<stem>[<disambiguator>][-<transport>].ovpn: the remark made a slug, the
+    # transport only for a simple host, and a disambiguator only when another host would take the same name.
+    # The disambiguator is the inbound tag; when two hosts share even that (same remark, same inbound) it is
+    # the host's id, the one thing two hosts never share. Every host that shares a name takes the same
+    # refinement, so no name depends on the order of the hosts, and two files can never share a name.
+    stems = [stem_of(inbound) for inbound, _ in hosts]
+    transports = [transport_of(remotes_) for _, remotes_ in hosts]
+    suffixes = ["" if transport is None else f"-{transport}" for transport in transports]
+    # What still collides after the transport: the tag is needed.
+    by_stem: dict[str, int] = {}
+    for stem, suffix in zip(stems, suffixes):
+        by_stem[(stem, suffix)] = by_stem.get((stem, suffix), 0) + 1
+    needs_tag = [by_stem[(stem, suffix)] > 1 for stem, suffix in zip(stems, suffixes)]
+    tagged = [
+        f"{stem}-{profile_file_stem(inbound.inbound_tag)}" if need else stem
+        for (inbound, _), stem, need in zip(hosts, stems, needs_tag)
+    ]
+    # What still collides after the tag: the same remark on the same inbound. The id is final.
+    by_tagged: dict[str, int] = {}
+    for name, suffix in zip(tagged, suffixes):
+        by_tagged[(name, suffix)] = by_tagged.get((name, suffix), 0) + 1
+    needs_id = [by_tagged[(name, suffix)] > 1 for name, suffix in zip(tagged, suffixes)]
 
     files: dict[str, str] = {}
-    for inbound, remotes_ in hosts:
-        stem, transport = stem_of(inbound), transport_of(remotes_)
-        tag = f"-{profile_file_stem(inbound.inbound_tag)}" if claimed[(stem, transport)] > 1 else ""
-        suffix = "" if transport is None else f"-{transport}"
-        files[f"{user_slug}-openvpn-{stem}{tag}{suffix}.ovpn"] = _profile(remotes_, username, password)
+    for (inbound, remotes_), name, suffix, need_id in zip(hosts, tagged, suffixes, needs_id):
+        if need_id:
+            name = f"{name}-{inbound.id}"
+        files[f"{user_slug}-openvpn-{name}{suffix}.ovpn"] = _profile(remotes_, username, password)
+    assert len(files) == len(hosts), [name for name, _ in hosts]
     return files
 
 
