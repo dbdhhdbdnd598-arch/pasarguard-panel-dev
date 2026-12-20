@@ -15,7 +15,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { PasswordInput } from '@/components/ui/password-input'
 import { LoaderButton } from '@/components/ui/loader-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -2366,10 +2365,9 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                                     <FormLabel>{t('userDialog.proxySettings.openvpnPassword', { defaultValue: 'OpenVPN password' })}</FormLabel>
                                     <div dir="ltr" className={`flex items-center gap-2 ${dir === 'rtl' ? 'flex-row-reverse' : 'flex-row'}`}>
                                       <FormControl>
-                                        <PasswordInput
+                                        <Input
                                           {...field}
                                           value={field.value ?? ''}
-                                          autoComplete="new-password"
                                           placeholder={
                                             editingUser
                                               ? t('userDialog.proxySettings.openvpnPasswordPlaceholder', { defaultValue: 'Empty keeps the current password' })
