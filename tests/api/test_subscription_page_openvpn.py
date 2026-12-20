@@ -2,6 +2,7 @@
 its hosts, and Download, Copy link and QR buttons, plus a row to download every core in one zip. Only for a user who
 has OpenVPN credentials; a user without them gets the page they always got. The password never reaches the page."""
 
+import base64
 import re
 
 from fastapi import status
@@ -39,6 +40,32 @@ def _rows(card: str) -> list[str]:
     return re.findall(r'<div class="link-item openvpn-core[^"]*">.*?</div>', card, re.DOTALL)
 
 
+def _user_of(token: str) -> str:
+    """The user a v3 subscription token is issued to. The token also carries the second it was minted, so two
+    tokens of one user differ as strings; what makes them the user's is the id in the payload."""
+    payload = token.split(".")[0]
+    return base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode()
+
+
+def _assert_opens_for_user(html: str, user: dict, *suffixes: str | re.Pattern):
+    """Every OpenVPN link in `html` is absolute and issued to `user`, and the distinct link paths are exactly
+    `suffixes`. A row repeats one link on its Download, Copy and QR buttons, so a path may occur more than once."""
+    links = re.findall(r'http://testserver/sub/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(/openvpn[^\s"]*)', html)
+    assert links, "no OpenVPN link on the page"
+    for token, _ in links:
+        version, user_id, _ = _user_of(token).split(",")
+        assert (version, int(user_id)) == ("v3", user["id"]), f"link token is for {_user_of(token)!r}"
+    paths = {path for _, path in links}
+    for suffix in suffixes:
+        matched = [p for p in paths if (suffix.fullmatch(p) if isinstance(suffix, re.Pattern) else p == suffix)]
+        assert len(matched) == 1, f"{suffix!r} matched {len(matched)} of {sorted(paths)}"
+        paths.remove(matched[0])
+    assert not paths, f"unexpected OpenVPN links {sorted(paths)}"
+
+
+ANY_CORE = re.compile(r"/openvpn\?core=\d+")
+
+
 def test_a_user_with_openvpn_gets_an_openvpn_card(two_cores):
     user = two_cores["user"]
 
@@ -50,7 +77,6 @@ def test_a_user_with_openvpn_gets_an_openvpn_card(two_cores):
 
 def test_the_card_lists_each_core_with_its_name_hosts_and_buttons(two_cores):
     user, core_a, core_b = two_cores["user"], two_cores["core_a"], two_cores["core_b"]
-    token = user["subscription_url"].rsplit("/", 1)[-1]
 
     card = _card(_page(user).text)
     rows = _rows(card)
@@ -63,27 +89,23 @@ def test_the_card_lists_each_core_with_its_name_hosts_and_buttons(two_cores):
         assert host in row
     # Core A holds both of its instances in its one file.
     assert "198.51.100.8:443" in core_rows[0]
-    assert f"http://testserver/sub/{token}/openvpn?core={core_a['id']}" in core_rows[0]
-    assert f"http://testserver/sub/{token}/openvpn?core={core_b['id']}" in core_rows[1]
-    # Every link on the card is absolute and carries the token.
-    hrefs = re.findall(r'href="([^"]+)"', card)
-    assert len(hrefs) == 3
-    assert all(h.startswith(f"http://testserver/sub/{token}/openvpn") for h in hrefs), hrefs
-    assert f"http://testserver/sub/{token}/openvpn/all" in hrefs
+    # Each core's row links to that core's file, and the card also links the zip; all for this user, all absolute.
+    _assert_opens_for_user(core_rows[0], user, f"/openvpn?core={core_a['id']}")
+    _assert_opens_for_user(core_rows[1], user, f"/openvpn?core={core_b['id']}")
+    _assert_opens_for_user(card, user, f"/openvpn?core={core_a['id']}", f"/openvpn?core={core_b['id']}", "/openvpn/all")
 
 
 def test_a_single_core_user_sees_one_core_row_and_the_all_row(openvpn_tcp_setup):
     """A user with one core gets one card and its core row (plus the zip row), with both of the core's hosts."""
     user, _ = openvpn_tcp_setup
-    token = user["subscription_url"].rsplit("/", 1)[-1]
 
     card = _card(_page(user).text)
     rows = _rows(card)
 
     assert len(rows) == 2, rows
     assert f"{HOST}:1194" in rows[0] and f"{HOST}:443" in rows[0]
-    assert re.search(rf"http://testserver/sub/{re.escape(token)}/openvpn\?core=\d+", rows[0])
-    assert f"http://testserver/sub/{token}/openvpn/all" in rows[1]
+    _assert_opens_for_user(rows[0], user, ANY_CORE)
+    _assert_opens_for_user(rows[1], user, "/openvpn/all")
 
 
 def test_a_tcp_only_user_sees_only_the_tcp_host(tcp_only_setup):
@@ -117,12 +139,10 @@ def test_the_all_rows_copy_link_is_the_one_openvpn_link_the_dashboard_copies(two
     card = _card(_page(user).text)
 
     all_row = card[card.index("openvpn-all") :]
-    # The panel's subscription URL is a path; both the page and the dashboard resolve it against where they are served.
-    expected = f"http://testserver{user['subscription_url']}/openvpn/all"
-    # The row's copy button and its download anchor carry the same absolute link, and the button is named as the
-    # dashboard names its one OpenVPN item, so a user meets one name for the link in both places.
-    assert all_row.count(f'data-link="{expected}"') == 2
-    assert f'href="{expected}" download' in all_row
+    # The row's download anchor and its copy and QR buttons carry one absolute link, issued to this user, and the
+    # copy button is named as the dashboard names its one OpenVPN item, so a user meets one name in both places.
+    _assert_opens_for_user(all_row, user, "/openvpn/all")
+    assert re.search(r'href="http://testserver/sub/[^"]+/openvpn/all" download', all_row)
     assert "Copy OpenVPN link" in all_row
     # And it is the zip's link, not a core's file: no ?core= in the row.
     assert "?core=" not in all_row
