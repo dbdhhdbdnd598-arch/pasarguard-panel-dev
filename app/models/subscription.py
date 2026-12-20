@@ -300,6 +300,8 @@ class SubscriptionInboundData(BaseModel):
     openvpn_dns_servers: list[str] = Field(default_factory=list)
     openvpn_ca_cert: str = Field("")
     openvpn_tls_crypt_key: str = Field("")
+    # The core the instance belongs to: its servers share a PKI, so a profile is built per core.
+    openvpn_core_id: int | None = Field(default=None)
 
     # Flow (from inbound, user can override)
     inbound_flow: str = Field("")

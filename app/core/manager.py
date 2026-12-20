@@ -245,7 +245,8 @@ class CoreManager:
         # shared tags' encryption or other subscription settings after a restart.
         inbounds_by_tag = {}
         for core_id in sorted(cores):
-            inbounds_by_tag.update(cores[core_id].inbounds_by_tag)
+            for tag, inbound in cores[core_id].inbounds_by_tag.items():
+                inbounds_by_tag[tag] = {**inbound, "core_id": core_id}
         return inbounds_by_tag
 
     async def update_inbounds(self):

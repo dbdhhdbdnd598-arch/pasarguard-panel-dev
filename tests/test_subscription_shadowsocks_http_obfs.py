@@ -8,7 +8,6 @@ from app.subscription.links import StandardLinks
 from app.subscription.singbox import SingBoxConfiguration
 from app.subscription.xray import XrayConfiguration
 
-
 SETTINGS = {"method": "chacha20-ietf-poly1305", "password": "user-password"}
 
 

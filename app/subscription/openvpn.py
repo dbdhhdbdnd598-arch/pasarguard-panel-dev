@@ -15,6 +15,14 @@ OPENVPN_TRANSPORTS = ("udp", "tcp")
 # The credentials file of the split variant: the same name as the .ovpn, so the two travel together. The name
 # is relative, so the two files must sit in the folder OpenVPN is started from.
 AUTH_FILE_SUFFIX = ".auth.txt"
+# What a core name may keep in a file name; anything else becomes a hyphen, as for the download file name.
+_FILE_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def profile_file_stem(core_name: str) -> str:
+    """The core's name as a file-name slug: lower case, file-system safe, ``openvpn`` when nothing is left."""
+    stem = _FILE_SAFE.sub("-", core_name.lower()).strip("-.")
+    return stem or "openvpn"
 
 
 def auth_file_for(config_name: str) -> str:
@@ -253,6 +261,78 @@ def openvpn_profile(
     )
 
 
+def _by_core(
+    remotes: list[tuple[str, SubscriptionInboundData]],
+) -> dict[int, list[tuple[str, SubscriptionInboundData]]]:
+    """The remotes grouped by the core their instance belongs to, in the order the cores first appear."""
+    by_core: dict[int, list[tuple[str, SubscriptionInboundData]]] = {}
+    for address, inbound in remotes:
+        if inbound.protocol != "openvpn" or inbound.openvpn_core_id is None:
+            continue
+        if not inbound.openvpn_ca_cert or not inbound.openvpn_tls_crypt_key:
+            continue
+        by_core.setdefault(inbound.openvpn_core_id, []).append((address, inbound))
+    return by_core
+
+
+def _core_profile(peers: list[tuple[str, SubscriptionInboundData]], username: str, password: str) -> str:
+    """One core's servers as one file: every instance a <connection> block, under the core's own PKI.
+
+    A <connection> block carries its own protocol, so udp and tcp instances of the core sit side by side
+    and the client fails over across them. Server settings that are not per connection are taken from the
+    first instance; the PKI is the core's and so the same for all of them.
+    """
+    first = peers[0][1]
+    lines = _client_lines(
+        protocol="udp", cipher=first.openvpn_cipher, auth=first.openvpn_auth, tun_mtu=first.openvpn_tun_mtu
+    )
+    lines += _pem_blocks(first.openvpn_ca_cert, first.openvpn_tls_crypt_key)
+    for address, inbound in peers:
+        lines += [
+            "",
+            "<connection>",
+            f"remote {address} {_single_port(inbound.port)} {inbound.network}",
+            "</connection>",
+        ]
+    lines += ["", *_inline_credentials(username, password)]
+    return "\n".join(lines) + "\n"
+
+
+def openvpn_core_profiles(
+    remotes: list[tuple[str, SubscriptionInboundData]],
+    settings: dict,
+    *,
+    core_id: int | None = None,
+    core_names: dict[int, str] | None = None,
+) -> dict[str, str]:
+    """One ``.ovpn`` per core the user can reach, or only the asked-for core's.
+
+    Each file holds every instance of its core as a <connection> block and the core's own CA and tls-crypt
+    key; a file that mixed cores would carry a CA OpenVPN rejects for the other cores' servers. Files are
+    named ``openvpn-<core name>.ovpn`` (the name as a slug; ``openvpn`` when the core has no name), or
+    ``<username>-openvpn-<core name>.ovpn`` with a username. A core
+    the user cannot reach, or a user without credentials, gives nothing.
+    """
+    if not (settings.get("username") and settings.get("password")):
+        return {}
+    username, password = _credentials(settings)
+    by_core = _by_core(remotes)
+    if core_id is not None:
+        by_core = {core_id: by_core[core_id]} if core_id in by_core else {}
+    user_slug = _FILE_SAFE.sub("-", username).strip("-.")
+    slugs = {cid: profile_file_stem((core_names or {}).get(cid, "")) for cid in by_core}
+    # Cores can share a name, or have none that survives as a slug: the core's id keeps their files apart.
+    named = [slug for slug in slugs.values() if slug != "openvpn"]
+    slugs = {
+        cid: str(cid) if slug == "openvpn" else (f"{slug}-{cid}" if named.count(slug) > 1 else slug)
+        for cid, slug in slugs.items()
+    }
+    return {
+        f"{user_slug}-openvpn-{slugs[cid]}.ovpn": _core_profile(peers, username, password)
+        for cid, peers in by_core.items()
+    }
+
+
 def zip_files(files: dict[str, str]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -291,3 +371,10 @@ class OpenVPNConfiguration:
             files = openvpn_files(self.remotes, self.settings)
             return zip_files(files) if files else b""
         return openvpn_profile(self.remotes, self.settings, protocol=self.protocol).encode()
+
+    def render_all(self, *, core_names: dict[int, str] | None = None) -> bytes:
+        """A zip holding one ``.ovpn`` per core the user can reach, or ``b""`` when there is nothing to serve."""
+        if not self.remotes or not (self.settings.get("username") and self.settings.get("password")):
+            return b""
+        files = openvpn_core_profiles(self.remotes, self.settings, core_names=core_names)
+        return zip_files(files) if files else b""
