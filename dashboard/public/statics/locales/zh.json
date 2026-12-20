@@ -4253,8 +4253,8 @@
     "activeNextPlanPrompt": "您确定要为「{{name}}」激活下一个计划吗？",
     "activeNextPlanSubmit": "激活下一个计划",
     "downloadStarted": "开始下载",
-    "copyOpenVpnLink": "复制 OpenVPN 链接",
-    "openVpnLinkCopied": "OpenVPN 链接已复制到剪贴板"
+    "openVpnLinkCopied": "OpenVPN 链接已复制到剪贴板",
+    "noTelegramProxy": "该用户没有 Telegram 代理"
   },
   "setOwnerModal": {
     "title": "设置所有者",

@@ -5,9 +5,7 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import { type UseEditFormValues, openVpnSettingsToForm } from '@/features/users/forms/user-form'
 import { useActiveNextPlanById, useGetCurrentAdmin, useRemoveUserById, useResetUserDataUsageById, useRevokeUserSubscriptionById, UserResponse } from '@/service/api'
 import { useQueryClient } from '@tanstack/react-query'
-import { Cat, Check, Copy, EllipsisVertical, Fingerprint, GlobeLock, Hash, Link, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
-import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
-import { Code } from 'lucide-react'
+import { Check, Copy, EllipsisVertical, Fingerprint, Hash, Link2Off, ListStart, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
 import { FC, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -23,6 +21,7 @@ import { UserHwidsModal } from '@/features/users/dialogs/user-hwids-modal'
 import { UserSubscriptionClientsModal } from '@/features/users/dialogs/user-subscription-clients-modal'
 import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { COPY_MENU, type CopyMenuItem } from './copy-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { invalidateUserMetricsQueries, removeUserFromUsersCache, upsertUserInUsersCache } from '@/utils/usersCache'
 import { buildOpenVpnLink, buildSubscriptionFormatUrl, canDownloadOpenVpnConfig, fetchSubscriptionBlobFromUrl, fetchUserSubscriptionContent, resolveSubscriptionPublicUrl, type SubscriptionContentFormat } from '@/utils/subscription-config'
@@ -40,7 +39,6 @@ export interface SubscribeLink {
   icon: React.ComponentType<{ className?: string }>
 }
 
-const DOWNLOAD_ONLY_PROTOCOLS = ['clash', 'clash-meta', 'sing-box', 'wireguard']
 
 type ActionButtonsModalState = {
   subscribeUrl: string
@@ -319,20 +317,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     [canReadUsers, user],
   )
 
-  const subscribeLinks = useMemo<SubscribeLink[]>(() => {
-    if (!user.subscription_url) return []
-
-    return [
-      { protocol: 'links', format: 'links', icon: ListTree },
-      { protocol: 'links (base64)', format: 'links_base64', icon: Code },
-      { protocol: 'xray', format: 'xray', icon: XrayIcon },
-      { protocol: 'wireguard', format: 'wireguard', icon: WireguardIcon },
-      { protocol: 'clash', format: 'clash', icon: Cat },
-      { protocol: 'clash-meta', format: 'clash_meta', icon: MihomoIcon },
-      { protocol: 'outline', format: 'outline', icon: GlobeLock },
-      { protocol: 'sing-box', format: 'sing_box', icon: SingboxIcon },
-    ]
-  }, [user.subscription_url])
+  const subscribeLinks = useMemo<CopyMenuItem[]>(() => (user.subscription_url ? COPY_MENU : []), [user.subscription_url])
 
   const onOpenSubscriptionModal = useCallback(() => {
     setModalState({ subscribeUrl: user.subscription_url || '', showSubscriptionModal: true })
@@ -495,9 +480,9 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   }
 
   const prefetchCopyableConfigs = () => {
-    subscribeLinks.forEach(({ protocol, format }) => {
-      if (DOWNLOAD_ONLY_PROTOCOLS.includes(protocol)) return
-      void fetchAndCacheContent(format).catch(error => {
+    subscribeLinks.forEach(({ path, action }) => {
+      if (action !== 'copy' || path === 'telegram') return
+      void fetchAndCacheContent(path as SubscriptionContentFormat).catch(error => {
         console.error('Failed to prefetch config content:', error)
       })
     })
@@ -567,11 +552,37 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     }
   }
 
-  const handleCopyOrDownload = (format: SubscriptionContentFormat, type: string) => {
-    if (DOWNLOAD_ONLY_PROTOCOLS.includes(type)) {
-      handleConfigDownload(format, type)
+  const handleCopyOrDownload = (item: CopyMenuItem) => {
+    if (item.action === 'copy-link') {
+      void handleCopyOpenVpnLink()
+    } else if (item.action === 'download') {
+      handleConfigDownload(item.path as SubscriptionContentFormat, item.label)
+    } else if (item.label === 'telegram') {
+      void handleCopyTelegram()
     } else {
-      handleLinksCopy(format, type)
+      void handleLinksCopy(item.path as SubscriptionContentFormat, item.label)
+    }
+  }
+
+  // Copies the user's Telegram proxy links alone: the subscription's /telegram route, fetched by the public
+  // URL the way the OpenVPN link is, because it is not a client format the admin API serves. A user with no
+  // Telegram proxy gets a 404 from it, which is said plainly rather than as a failed copy.
+  const handleCopyTelegram = async () => {
+    const url = buildSubscriptionFormatUrl(user.subscription_url, 'telegram')
+    try {
+      const blob = await fetchSubscriptionBlobFromUrl(url)
+      const links = (await blob.text()).trim()
+      if (!links) {
+        toast.info(t('usersTable.noTelegramProxy', { defaultValue: 'This user has no Telegram proxy' }))
+        return
+      }
+      if (await copy(links)) {
+        toast.success(`telegram ${t('usersTable.copied', { defaultValue: 'Copied to clipboard' })}`)
+      } else {
+        toast.error(t('copyFailed', { defaultValue: 'Failed to copy content' }))
+      }
+    } catch {
+      toast.info(t('usersTable.noTelegramProxy', { defaultValue: 'This user has no Telegram proxy' }))
     }
   }
 
@@ -616,18 +627,13 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
                   </TooltipTrigger>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
-                  {subscribeLinks.map((item, index) => (
-                    <DropdownMenuItem dir="ltr" key={index} onClick={() => handleCopyOrDownload(item.format, item.protocol)}>
-                      <item.icon className="mr-2 h-4 w-4" />
-                      {item.protocol}
-                    </DropdownMenuItem>
-                  ))}
-                  {openVpnLink && <DropdownMenuSeparator />}
-                  {openVpnLink && (
-                    <DropdownMenuItem onClick={handleCopyOpenVpnLink}>
-                      <Link className="mr-2 h-4 w-4" />
-                      {t('usersTable.copyOpenVpnLink', { defaultValue: 'Copy OpenVPN link' })}
-                    </DropdownMenuItem>
+                  {subscribeLinks.map(item =>
+                    item.action === 'copy-link' && !openVpnLink ? null : (
+                      <DropdownMenuItem dir="ltr" key={item.label} onClick={() => handleCopyOrDownload(item)}>
+                        <item.icon className="mr-2 h-4 w-4" />
+                        {item.label}
+                      </DropdownMenuItem>
+                    ),
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>

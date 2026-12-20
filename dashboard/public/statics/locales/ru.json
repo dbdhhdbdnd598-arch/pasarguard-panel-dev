@@ -4222,8 +4222,8 @@
     "activeNextPlanPrompt": "Вы уверены, что хотите активировать следующий план для «{{name}}»?",
     "activeNextPlanSubmit": "Активировать следующий план",
     "downloadStarted": "Загрузка началась",
-    "copyOpenVpnLink": "Скопировать ссылку OpenVPN",
-    "openVpnLinkCopied": "Ссылка OpenVPN скопирована в буфер обмена"
+    "openVpnLinkCopied": "Ссылка OpenVPN скопирована в буфер обмена",
+    "noTelegramProxy": "У этого пользователя нет прокси Telegram"
   },
   "setOwnerModal": {
     "title": "Назначить владельца",

@@ -12,6 +12,7 @@ from app.subscription.openvpn import (
     ALL_VARIANT,
     SPLIT_VARIANT,
     OpenVPNConfiguration,
+    openvpn_host_profiles,
     openvpn_profile,
     openvpn_server_profiles,
 )
@@ -461,3 +462,103 @@ def test_a_one_address_host_gives_the_bytes_it_gave_before_on_every_route(key):
     route, protocol = key.split("-")
 
     assert hashlib.sha256(_one_host_bytes(protocol, route)).hexdigest() == GOLDEN_ONE_HOST[key]
+
+
+# --- one .ovpn per host, reachable by the host's id: the subscription page links each host alone ---
+
+
+def _host_files_of(*hosts, **conf_kwargs):
+    """The per-id files the way the routes get them: every host added through the configuration, which is
+    where a host that cannot be written is left out."""
+    conf = _conf(**conf_kwargs)
+    for host in hosts:
+        conf.add(host.remark, list(host.address), host, _settings())
+    return openvpn_host_profiles(conf.remotes, _settings())
+
+
+def test_a_hosts_own_file_is_the_file_the_zip_holds_for_it():
+    """The page links each host's .ovpn by id; what that link serves must be the very file the zip holds
+    for the host, to the byte, so a user gets the same profile either way."""
+    netherlands = _host(addresses=["203.0.113.1", "198.51.100.1"], remark="Netherlands")
+    germany = _host(addresses=["192.0.2.9"], port=443, remark="Germany")
+    netherlands.id, germany.id = 50, 51
+
+    by_id = _host_files_of(netherlands, germany)
+
+    assert sorted(by_id) == [50, 51]
+    zipped = _zip(netherlands, germany)
+    assert zipped["pg-42-openvpn-netherlands-udp.ovpn"] == by_id[50]
+    assert zipped["pg-42-openvpn-germany-udp.ovpn"] == by_id[51]
+    assert _remotes(by_id[50]) == [("198.51.100.1", "1194", "udp"), ("203.0.113.1", "1194", "udp")]
+
+
+def test_a_host_the_renderer_leaves_out_is_not_among_the_host_files():
+    broken = _host(addresses=["[2001:db8::1]"], remark="Broken")
+    good = _host(addresses=["203.0.113.5"], remark="Good")
+    broken.id, good.id = 1, 2
+
+    by_id = _host_files_of(broken, good)
+
+    assert sorted(by_id) == [2]
+    assert _remotes(by_id[2]) == [("203.0.113.5", "1194", "udp")]
+
+
+def test_a_host_with_no_id_is_not_reachable_alone_but_is_still_in_the_zip():
+    """A host the pipeline handed over without an id (an older release's cache) has no id to link by;
+    it must not be dropped from the zip, only left out of the per-id map."""
+    no_id = _host(addresses=["203.0.113.5"], remark="NoId")
+
+    by_id = _host_files_of(no_id)
+
+    assert by_id == {}
+    assert list(_zip(no_id)) == ["pg-42-openvpn-noid-udp.ovpn"]
+
+
+def test_two_hosts_with_the_same_addresses_are_two_files_and_two_ids():
+    """Identical addresses on two hosts made matching a file by its remotes ambiguous; the id is the host's,
+    so both are there with their own file name."""
+    first = _host(addresses=["203.0.113.1"], remark="Edge", tag="nl-a")
+    second = _host(addresses=["203.0.113.1"], remark="Edge", tag="nl-b")
+    first.id, second.id = 7, 8
+
+    by_id = _host_files_of(first, second)
+
+    assert sorted(by_id) == [7, 8]
+    assert by_id[7] == by_id[8]  # same addresses, same core: the same profile text
+
+
+# --- the render format ``openvpn:host-<id>``: one host's own .ovpn through the configuration object ---
+
+
+def test_the_host_render_format_gives_that_hosts_file_and_nothing_else():
+    netherlands = _host(addresses=["203.0.113.1", "198.51.100.1"], remark="Netherlands")
+    germany = _host(addresses=["192.0.2.9"], port=443, remark="Germany")
+    netherlands.id, germany.id = 50, 51
+
+    conf = _conf()
+    conf.add("NL", list(netherlands.address), netherlands, _settings())
+    conf.add("DE", list(germany.address), germany, _settings())
+    conf.host_id = 50
+    rendered = conf.render().decode()
+
+    assert _remotes(rendered) == [("198.51.100.1", "1194", "udp"), ("203.0.113.1", "1194", "udp")]
+    assert "192.0.2.9" not in rendered
+    assert rendered.endswith("<auth-user-pass>\npg-42\nS3cret-OpenVPN-Pass\n</auth-user-pass>\n")
+
+
+def test_the_host_render_format_is_empty_for_a_host_the_user_cannot_reach():
+    netherlands = _host(addresses=["203.0.113.1"], remark="Netherlands")
+    netherlands.id = 50
+    conf = _conf()
+    conf.add("NL", list(netherlands.address), netherlands, _settings())
+    conf.host_id = 999
+    assert conf.render() == b""
+
+
+def test_the_render_options_read_a_host_id_like_a_core_id():
+    from app.subscription.share import _openvpn_render_options
+
+    assert _openvpn_render_options("openvpn:host-50") == ("inline", "udp", None, 50)
+    assert _openvpn_render_options("openvpn-tcp:host-7") == ("inline", "tcp", None, 7)
+    assert _openvpn_render_options("openvpn:core-3") == ("inline", "udp", 3, None)
+    assert _openvpn_render_options("openvpn:all") == ("all", "udp", None, None)

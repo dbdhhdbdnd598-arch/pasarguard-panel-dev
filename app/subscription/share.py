@@ -48,6 +48,8 @@ XRAY_ONLY_NETWORKS = frozenset({"xdrive"})
 # Internal format for the subscription page and the dashboard: share links plus Telegram proxy links.
 # Not a ConfigFormat, so no client and no subscription rule can request it.
 TELEGRAM_PAGE_LINKS_FORMAT = "links_telegram"
+# The OpenVPN host ids the subscription page links each host's own .ovpn by, one per line.
+OPENVPN_HOST_IDS_FORMAT = "openvpn_host_ids"
 
 # Formats that carry the external share links of the subscription settings (Outline and WireGuard do not).
 SHARE_LINK_FORMATS = (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration)
@@ -95,9 +97,11 @@ def _build_subscription_config(
         return OutlineConfiguration()
     if config_format == "wireguard":
         return WireGuardConfiguration()
+    if config_format == OPENVPN_HOST_IDS_FORMAT:
+        return OpenVPNConfiguration(host_ids_only=True)
     if config_format.startswith("openvpn"):
-        variant, transport, core_id = _openvpn_render_options(config_format)
-        return OpenVPNConfiguration(variant, transport, core_id)
+        variant, transport, core_id, host_id = _openvpn_render_options(config_format)
+        return OpenVPNConfiguration(variant, transport, core_id, host_id)
     if config_format == "xray":
         return XrayConfiguration(
             xray_template_content=client_templates["XRAY_SUBSCRIPTION_TEMPLATE"],
@@ -106,22 +110,24 @@ def _build_subscription_config(
     return None
 
 
-def _openvpn_render_options(config_format: str) -> tuple[str, str, int | None]:
-    """What an OpenVPN render format names: ``openvpn[-<transport>][:<variant>][:core-<id>]``.
+def _openvpn_render_options(config_format: str) -> tuple[str, str, int | None, int | None]:
+    """What an OpenVPN render format names: ``openvpn[-<transport>][:<variant>][:core-<id>][:host-<id>]``.
 
     The variant is ``inline`` (the default), ``split`` (the two-file zip) or ``all`` (a zip with one file per
-    core); ``core-<id>`` names one core's file. The format string is also the cache key, so no two of a
-    user's profiles ever share an entry.
+    core); ``core-<id>`` names one core's file and ``host-<id>`` one host's own file. The format string is
+    also the cache key, so no two of a user's profiles ever share an entry.
     """
     parts = config_format.split(":")
     transport = parts[0].removeprefix("openvpn").removeprefix("-") or "udp"
-    variant, core_id = INLINE_VARIANT, None
+    variant, core_id, host_id = INLINE_VARIANT, None, None
     for part in parts[1:]:
         if part.startswith("core-"):
             core_id = int(part.removeprefix("core-"))
+        elif part.startswith("host-"):
+            host_id = int(part.removeprefix("host-"))
         else:
             variant = part
-    return variant, transport, core_id
+    return variant, transport, core_id, host_id
 
 
 async def generate_subscription(

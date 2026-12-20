@@ -1,11 +1,11 @@
 import re
 from datetime import UTC, datetime as dt
-from json import dumps as json_dumps
+from json import dumps as json_dumps, loads as json_loads
 from typing import Any, ClassVar
 from urllib.parse import urljoin
 
 from fastapi import HTTPException, Response, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from app.core.host_preferences import drop_disallowed_preferences
 from app.core.sub_pages import render_page as render_sub_page, template_for_admin as sub_page_template_for_admin
@@ -36,6 +36,7 @@ from app.subscription.openvpn import (
     profile_file_stem,
 )
 from app.subscription.share import (
+    OPENVPN_HOST_IDS_FORMAT,
     TELEGRAM_PAGE_LINKS_FORMAT,
     apply_custom_format_variables,
     encode_title,
@@ -415,16 +416,23 @@ class SubscriptionOperation(BaseOperation):
 
     @staticmethod
     def openvpn_render_format(
-        transport: str = "udp", *, variant: str = INLINE_VARIANT, core_id: int | None = None
+        transport: str = "udp",
+        *,
+        variant: str = INLINE_VARIANT,
+        core_id: int | None = None,
+        host_id: int | None = None,
     ) -> str:
-        """The render format, which is also the cache key: ``openvpn[-<transport>][:<variant>][:core-<id>]``.
+        """The render format, which is also the cache key:
+        ``openvpn[-<transport>][:<variant>][:core-<id>][:host-<id>]``.
 
-        Every profile of a user is one string of its own, so a core's file, the default, the split zip and
-        the zip of all cores never share a cache entry.
+        Every profile of a user is one string of its own, so a core's file, a host's file, the default,
+        the split zip and the zip of all cores never share a cache entry.
         """
         config_format = "openvpn" if transport == "udp" else f"openvpn-{transport}"
         if core_id is not None:
             return f"{config_format}:core-{core_id}"
+        if host_id is not None:
+            return f"{config_format}:host-{host_id}"
         return f"{config_format}:{variant}" if variant != INLINE_VARIANT else config_format
 
     @classmethod
@@ -436,11 +444,12 @@ class SubscriptionOperation(BaseOperation):
         randomize_order: bool,
         variant: str = INLINE_VARIANT,
         core_id: int | None = None,
+        host_id: int | None = None,
     ) -> str | bytes:
         """The rendered profile, or nothing when the user has no OpenVPN host to put in it."""
         return await generate_subscription(
             user=user,
-            config_format=cls.openvpn_render_format(transport, variant=variant, core_id=core_id),
+            config_format=cls.openvpn_render_format(transport, variant=variant, core_id=core_id, host_id=host_id),
             as_base64=False,
             randomize_order=randomize_order,
         )
@@ -481,7 +490,58 @@ class SubscriptionOperation(BaseOperation):
                     "url": f"{self.absolute_sub_path(sub_url, 'openvpn', request_url)}?core={core_id}",
                 }
             )
-        return {"cores": cores, "all_url": self.absolute_sub_path(sub_url, "openvpn/all", request_url)} if cores else {}
+        if not cores:
+            return {}
+        return {
+            "cores": cores,
+            "all_url": self.absolute_sub_path(sub_url, "openvpn/all", request_url),
+            "hosts": await self.openvpn_page_hosts(user, sub_url, request_url, randomize_order),
+        }
+
+    async def openvpn_host_index(
+        self, user: UsersResponseWithInbounds, randomize_order: bool = False
+    ) -> dict[int, dict]:
+        """The user's OpenVPN hosts by id, with the name a page shows: ``{id: {"name", "tag", "core_id"}}``."""
+        content = await generate_subscription(
+            user=user,
+            config_format=OPENVPN_HOST_IDS_FORMAT,
+            as_base64=False,
+            randomize_order=randomize_order,
+        )
+        text = content.decode() if isinstance(content, bytes) else content
+        return {int(host_id): entry for host_id, entry in json_loads(text).items()}
+
+    async def openvpn_page_hosts(
+        self, user: UsersResponseWithInbounds, sub_url: str, request_url: str, randomize_order: bool = False
+    ) -> list[dict]:
+        """The user's OpenVPN hosts for the subscription page: one entry per host, each with the link to
+        that host's own ``.ovpn``. A page lists every server with its own download button.
+
+        A host's remotes are read off its own file, the very file the link serves, so the page can never
+        show a server the file does not connect to. Nothing else of the file is taken.
+        """
+        hosts = []
+        index = await self.openvpn_host_index(user, randomize_order)
+        for host_id in index:
+            profile = await self.openvpn_content(user, randomize_order=randomize_order, host_id=host_id)
+            if not profile:
+                continue
+            profile = profile.decode() if isinstance(profile, bytes) else profile
+            remotes = self._OPENVPN_REMOTE.findall(profile)
+            if not remotes:
+                continue
+            hosts.append(
+                {
+                    "id": host_id,
+                    "name": index[host_id]["name"],
+                    "tag": index[host_id]["tag"],
+                    "core_id": index[host_id]["core_id"],
+                    "remotes": [f"{host}:{port}" for host, port, _ in remotes],
+                    "transports": sorted({proto.upper() for _, _, proto in remotes}),
+                    "url": self.absolute_sub_path(sub_url, f"openvpn/host/{host_id}", request_url),
+                }
+            )
+        return hosts
 
     @staticmethod
     def absolute_sub_path(sub_url: str, path: str, request_url: str) -> str:
@@ -506,11 +566,12 @@ class SubscriptionOperation(BaseOperation):
         variant: str = INLINE_VARIANT,
         transport: str = "udp",
         core_id: int | None = None,
+        host_id: int | None = None,
         filename: str = "openvpn.ovpn",
         core_names: dict[int, str] | None = None,
     ) -> Response:
-        """A user's OpenVPN access: by default the one-file profile, or the two-file zip, one core's file, or a
-        zip with one file per core.
+        """A user's OpenVPN access: by default the one-file profile, or the two-file zip, one core's file,
+        one host's own file, or a zip with one file per core.
 
         A VPN app imports the profile from a URL, so a profile is served without forcing a download. A user
         with no OpenVPN access, or who cannot reach the asked-for core, gets 404: an empty file would only
@@ -518,15 +579,16 @@ class SubscriptionOperation(BaseOperation):
         """
         if variant not in VARIANTS or transport not in OPENVPN_TRANSPORTS:
             await self.raise_error(message="Unknown OpenVPN variant", code=422)
-        if core_id is not None and variant != INLINE_VARIANT:
-            # A core's file is the one-file profile; there is no per-core split zip or all-cores file of one core.
-            await self.raise_error(message="A core's profile has no variant", code=422)
+        if (core_id is not None or host_id is not None) and variant != INLINE_VARIANT:
+            # A core's or a host's file is the one-file profile; there is no split zip or all-cores file of one.
+            await self.raise_error(message="A single profile has no variant", code=422)
         content = await self.openvpn_content(
             user,
             transport,
             randomize_order=(await subscription_settings()).randomize_order,
             variant=variant,
             core_id=core_id,
+            host_id=host_id,
         )
         if not content:
             await self.raise_error(message="Not Found", code=404)
@@ -542,6 +604,12 @@ class SubscriptionOperation(BaseOperation):
                 content=content,
                 media_type=self.OPENVPN_MEDIA_TYPES[SPLIT_VARIANT],
                 headers={"Content-Disposition": f'attachment; filename="{self.download_file_stem(filename)}.zip"'},
+            )
+        if host_id is not None:
+            return Response(
+                content=content,
+                media_type=self.OPENVPN_MEDIA_TYPES[INLINE_VARIANT],
+                headers={"Content-Disposition": f'inline; filename="{user_stem}-openvpn-{host_id}.ovpn"'},
             )
         if core_id is not None:
             core_stem = profile_file_stem((core_names or {}).get(core_id, ""))
@@ -790,6 +858,7 @@ class SubscriptionOperation(BaseOperation):
         variant: str | None = None,
         transport: str = "udp",
         core_id: int | None = None,
+        host_id: int | None = None,
     ):
         """Provides a subscription link based on the specified client type (e.g., Clash, V2Ray)."""
         sub_settings: SubSettings = await subscription_settings()
@@ -825,6 +894,7 @@ class SubscriptionOperation(BaseOperation):
                     variant=variant or INLINE_VARIANT,
                     transport=transport,
                     core_id=core_id,
+                    host_id=host_id,
                     core_names=await openvpn_core_names(db),
                 )
 
@@ -873,10 +943,11 @@ class SubscriptionOperation(BaseOperation):
         format_variables: dict,
         headers: dict[str, str],
         is_hwid_enabled: bool,
+        openvpn: dict | None = None,
     ) -> dict[str, Any]:
         return {
             "body": self._build_subscription_body_payload(
-                user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled
+                user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled, openvpn=openvpn
             ),
             "headers": headers,
         }
@@ -896,6 +967,11 @@ class SubscriptionOperation(BaseOperation):
         format_variables = await self.get_format_variables(user)
         formatted_announce = self._format_announce(sub_settings, format_variables)
         response_headers = await self._build_config_headers(user, request_url, sub_settings, ConfigFormat.links)
+        # The page's OpenVPN block, under the same gate as the panel's own page: a custom subscription page
+        # reads this route, and without it never learned of the user's OpenVPN access at all.
+        openvpn = {}
+        if sub_settings.allow_browser_config and sub_settings.manual_sub_request.openvpn:
+            openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url, db)
 
         return self._build_raw_subscription_payload(
             user,
@@ -905,7 +981,37 @@ class SubscriptionOperation(BaseOperation):
             format_variables,
             response_headers,
             is_hwid_enabled,
+            openvpn=openvpn,
         )
+
+    # A Telegram proxy link as telemt writes it: the tg:// scheme, or the https://t.me/proxy page form.
+    TELEGRAM_LINK_PREFIXES = ("tg://", "https://t.me/proxy")
+
+    async def user_subscription_telegram(self, db: AsyncSession, token: str, request_url: str = "") -> Response:
+        """Only the user's Telegram proxy links, one per line, as plain text.
+
+        The other links formats carry every config the user has; a Telegram proxy is added to the app one
+        link at a time, so the dashboard's "telegram" item copies this and nothing else. A user with no
+        Telegram proxy gets a 404, the way the OpenVPN routes answer a user without an OpenVPN host.
+        """
+        sub_settings: SubSettings = await subscription_settings()
+        db_user = await self.get_validated_sub(db, token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
+        user = await self.validated_user(db_user)
+        is_hwid_enabled = await self.is_user_hwid_enabled(db_user)
+        global_hwid_conf: HWIDSettings = await hwid_settings()
+
+        # The same gate as /raw: the browser configuration is what holds a share link, and a user held to
+        # HWID verification does not get one by hand.
+        if not sub_settings.allow_browser_config or (is_hwid_enabled and global_hwid_conf.require_hwid_for_manual_sub):
+            await self.raise_error(message="Not Found", code=404)
+
+        links = await self.fetch_page_links(user)
+        telegram_links = [link for link in links if link.startswith(self.TELEGRAM_LINK_PREFIXES)]
+        if not telegram_links:
+            await self.raise_error(message="Not Found", code=404)
+
+        response_headers = await self._build_config_headers(user, request_url, sub_settings, ConfigFormat.links)
+        return PlainTextResponse("\n".join(telegram_links) + "\n", headers=dict(response_headers))
 
     async def user_subscription_by_user(
         self,

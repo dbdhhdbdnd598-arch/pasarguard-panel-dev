@@ -4245,8 +4245,8 @@
     "activeNextPlanPrompt": "آیا مطمئن هستید که می‌خواهید پلن بعدی را برای «{{name}}» فعال کنید؟",
     "activeNextPlanSubmit": "فعال‌سازی پلن بعدی",
     "downloadStarted": "دانلود شروع شد",
-    "copyOpenVpnLink": "کپی لینک OpenVPN",
-    "openVpnLinkCopied": "لینک OpenVPN در کلیپ‌بورد کپی شد"
+    "openVpnLinkCopied": "لینک OpenVPN در کلیپ‌بورد کپی شد",
+    "noTelegramProxy": "این کاربر پروکسی تلگرام ندارد"
   },
   "setOwnerModal": {
     "title": "تعیین مالک",

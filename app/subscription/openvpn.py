@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import zipfile
 
@@ -403,8 +404,11 @@ def openvpn_core_profiles(
     }
 
 
-def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], settings: dict) -> dict[str, str]:
-    """One ``.ovpn`` per OpenVPN host the user can reach, every core: the zip's contents.
+def _host_files(
+    remotes: list[tuple[str, SubscriptionInboundData]], settings: dict
+) -> tuple[dict[str, str], dict[int, str]]:
+    """The ``.ovpn`` of every OpenVPN host the user can reach, as the zip's ``{file name: text}`` and as
+    ``{host id: text}`` for the hosts that have an id. Built once, so the two can never disagree.
 
     Each file holds that host alone: every address of it as a <connection> block under the PKI of the
     host's own core (a file never carries another core's CA), the credentials inline. Files are named
@@ -414,7 +418,7 @@ def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], 
     two hosts ever share a file.
     """
     if not (settings.get("username") and settings.get("password")):
-        return {}
+        return {}, {}
     username, password = _credentials(settings)
     user_slug = _FILE_SAFE.sub("-", username).strip("-.")
 
@@ -470,10 +474,48 @@ def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], 
         return candidate
 
     files: dict[str, str] = {}
+    by_id: dict[int, str] = {}
     for (inbound, remotes_), stem, suffix in zip(hosts, stems, suffixes):
         name = file_name(inbound, stem, suffix)
-        files[f"{user_slug}-openvpn-{name}.ovpn"] = _profile(remotes_, username, password)
-    return files
+        text = _profile(remotes_, username, password)
+        files[f"{user_slug}-openvpn-{name}.ovpn"] = text
+        if inbound.id is not None and inbound.id not in by_id:
+            by_id[inbound.id] = text
+    return files, by_id
+
+
+def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], settings: dict) -> dict[str, str]:
+    """One ``.ovpn`` per OpenVPN host the user can reach, every core: the zip's contents (see ``_host_files``)."""
+    return _host_files(remotes, settings)[0]
+
+
+def openvpn_host_profiles(remotes: list[tuple[str, SubscriptionInboundData]], settings: dict) -> dict[int, str]:
+    """Every host's own ``.ovpn`` by the host's id: ``{host id: file text}``.
+
+    The very files the zip holds for those hosts, built in one pass with them, so a host reached alone
+    serves the text the zip would have given for it. The subscription page links each host by id. A host
+    the pipeline handed over without an id (an older release's cache) is not in the map; it is still in
+    the zip.
+    """
+    return _host_files(remotes, settings)[1]
+
+
+def openvpn_host_index(remotes: list[tuple[str, SubscriptionInboundData]], settings: dict) -> dict[int, dict]:
+    """The hosts a user can reach, by id: ``{host id: {"name", "tag", "core_id"}}``, for the page that
+    lists each host with the link to its own file. Only what a page shows; nothing of the file."""
+    if not (settings.get("username") and settings.get("password")):
+        return {}
+    index: dict[int, dict] = {}
+    for remote in _expand(remotes):
+        inbound = remote[3]
+        if inbound.id is None or inbound.id in index:
+            continue
+        index[inbound.id] = {
+            "name": inbound.remark or inbound.inbound_tag,
+            "tag": inbound.inbound_tag,
+            "core_id": inbound.openvpn_core_id,
+        }
+    return index
 
 
 def zip_files(files: dict[str, str]) -> bytes:
@@ -491,13 +533,24 @@ class OpenVPNConfiguration:
     into the output. ``render`` returns ``b""`` when there is nothing to serve.
     """
 
-    def __init__(self, variant: str = INLINE_VARIANT, protocol: str = "udp", core_id: int | None = None):
+    def __init__(
+        self,
+        variant: str = INLINE_VARIANT,
+        protocol: str = "udp",
+        core_id: int | None = None,
+        host_id: int | None = None,
+        host_ids_only: bool = False,
+    ):
         if variant not in VARIANTS:
             raise ValueError(f"unknown OpenVPN variant {variant!r}")
         self.variant = variant
         self.protocol = protocol
+        # Set for the subscription page's index: render() lists the host ids instead of a profile.
+        self.host_ids_only = host_ids_only
         # Set for a per-core file: the profile holds that core's servers only.
         self.core_id = core_id
+        # Set for a per-host file: the profile is that host's own .ovpn, the file the zip holds for it.
+        self.host_id = host_id
         self.proxy_remarks: list[str] = []
         self.remotes: list[tuple[str, SubscriptionInboundData]] = []
         self.settings: dict = {}
@@ -529,6 +582,12 @@ class OpenVPNConfiguration:
     def render(self, core_names: dict[int, str] | None = None) -> bytes:
         if not self.remotes or not (self.settings.get("username") and self.settings.get("password")):
             return b""
+        if self.host_ids_only:
+            # The hosts the user can reach, by id, as JSON: what the page lists each host from.
+            return json.dumps(openvpn_host_index(self.remotes, self.settings)).encode()
+        if self.host_id is not None:
+            # One host's own file: the text the zip of all hosts holds for it, and nothing of another host.
+            return openvpn_host_profiles(self.remotes, self.settings).get(self.host_id, "").encode()
         if self.core_id is not None:
             files = openvpn_core_profiles(self.remotes, self.settings, core_id=self.core_id, core_names=core_names)
             return files[next(iter(files))].encode() if files else b""

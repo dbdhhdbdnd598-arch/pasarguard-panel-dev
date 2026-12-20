@@ -4312,8 +4312,8 @@
     "activeNextPlanPrompt": "Are you sure you want to activate next plan for «{{name}}»?",
     "activeNextPlanSubmit": "Activate Next Plan",
     "downloadStarted": "Download started",
-    "copyOpenVpnLink": "Copy OpenVPN link",
-    "openVpnLinkCopied": "OpenVPN link copied to clipboard"
+    "openVpnLinkCopied": "OpenVPN link copied to clipboard",
+    "noTelegramProxy": "This user has no Telegram proxy"
   },
   "setOwnerModal": {
     "title": "Set Owner",

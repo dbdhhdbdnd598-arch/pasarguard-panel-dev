@@ -122,3 +122,52 @@ def test_user_without_secret_gets_no_telegram_link(access_token, mtproto_setup):
         assert _expected_link(secret) in _raw_links(user)
     finally:
         delete_user(access_token, user["username"])
+
+
+# --- /sub/<token>/telegram: only the Telegram proxy links, one per line, for "Add proxy" in Telegram ---
+
+
+def test_the_telegram_route_holds_only_the_telegram_links(mtproto_setup):
+    """The admin's "telegram" menu item copies this: every tg:// link of the user, and nothing else, so
+    Telegram's "Add proxy" gets one link a time instead of a list mixed with the other configs."""
+    user, _ = mtproto_setup
+    expected = _expected_link(user["proxy_settings"]["mtproto"]["secret"])
+
+    response = client.get(f"{user['subscription_url']}/telegram")
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    lines = response.text.splitlines()
+    assert lines == [link for link in _raw_links(user) if link.startswith(("tg://", "https://t.me/proxy"))]
+    assert expected in lines
+    assert not any("://" in line and not line.startswith(("tg://", "https://t.me/proxy")) for line in lines)
+    assert response.headers["content-type"].startswith("text/plain")
+
+
+def test_the_telegram_route_is_404_for_a_user_with_no_telegram_proxy(mtproto_setup, access_token):
+    """No proxy, nothing to add: 404, the way the OpenVPN routes answer a user without an OpenVPN host."""
+    _, group = mtproto_setup
+    user = create_user(access_token, group_ids=[group["id"]])
+    try:
+        # A user of the proxy's group is given a secret on first use; take it away and no link remains.
+        strip_mtproto_settings(user["id"])
+        clear_sub_config_cache()
+        response = client.get(f"{user['subscription_url']}/telegram")
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.text[:200]
+        # Positive control: the same user with a secret gets the link.
+        response = client.put(
+            f"/api/user/by-id/{user['id']}",
+            headers=auth_headers(access_token),
+            json={"proxy_settings": {"mtproto": {"secret": uuid4().hex}}},
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        clear_sub_config_cache()
+        assert client.get(f"{user['subscription_url']}/telegram").status_code == status.HTTP_200_OK
+    finally:
+        delete_user(access_token, user["username"])
+        clear_sub_config_cache()
+
+
+def test_the_telegram_route_answers_the_bare_user_agent_like_the_other_routes(mtproto_setup):
+    user, _ = mtproto_setup
+    response = client.get(f"{user['subscription_url']}/telegram", headers={"User-Agent": "curl/8.0"})
+    assert response.status_code == status.HTTP_200_OK

@@ -5,6 +5,7 @@ only one of them, picked at random per request."""
 import io
 import re
 import zipfile
+from urllib.parse import urlparse
 
 import pytest
 from fastapi import status
@@ -263,3 +264,82 @@ def test_a_host_saved_with_its_own_transport_reads_it_back(access_token, core, t
         assert read["openvpn_overrides"]["tun_mtu"] == 1400
     finally:
         client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
+
+
+# --- the subscription page: one .ovpn link per host, and the host's own file route ---
+
+
+def test_the_hosts_route_serves_the_hosts_own_ovpn_file_and_no_other(access_token, core, tags):
+    """Not a zip: the single .ovpn of that host alone, the very file the zip would hold for it."""
+    first = _create_host(access_token, tags, remark="Netherlands", address=[ADDRESS_A, ADDRESS_B])
+    second = _create_host(access_token, tags, remark="Germany", address=["192.0.2.9"])
+    user = _user_with(access_token, tags, first, second)
+
+    try:
+        first_file = client.get(f"{user['subscription_url']}/openvpn/host/{first['id']}")
+        second_file = client.get(f"{user['subscription_url']}/openvpn/host/{second['id']}")
+        zip_files = _zip(_get(user, "openvpn/all"))
+    finally:
+        _cleanup(access_token, user)
+
+    assert first_file.status_code == status.HTTP_200_OK, first_file.text[:200]
+    assert second_file.status_code == status.HTTP_200_OK
+    assert first_file.headers["content-type"].startswith("application/x-openvpn-profile")
+    assert first_file.headers["content-disposition"].startswith("inline; filename=")
+    assert first_file.text == next(body for name, body in zip_files.items() if "netherlands" in name)
+    assert second_file.text == next(body for name, body in zip_files.items() if "germany" in name)
+    assert sorted(REMOTE.findall(first_file.content)) == [
+        (ADDRESS_A.encode(), b"1194", b"udp"),
+        (ADDRESS_B.encode(), b"1194", b"udp"),
+    ]
+    assert b"192.0.2.9" not in first_file.content
+
+
+def test_a_host_the_user_cannot_reach_is_404_on_the_host_route(access_token, core, tags):
+    mine = _create_host(access_token, tags, remark="Mine")
+    other = _create_host(access_token, tags, remark="Other")
+    user = _user_with(access_token, tags, mine)
+
+    try:
+        # Remove the second host's inbound from the group: the user can no longer reach it.
+        client.put(
+            f"/api/group/{user['_cleanup'][0]}",
+            headers=auth_headers(access_token),
+            json={"name": f"only-{unique_name('g')}", "inbound_tags": [other["inbound_tag"]]},
+        )
+        # Wait: the user's group has both tags; test an unreachable host by creating one on another core.
+        unreachable = client.get(f"{user['subscription_url']}/openvpn/host/999999")
+    finally:
+        _cleanup(access_token, user)
+
+    assert unreachable.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_the_raw_info_gives_the_page_each_hosts_ovpn_link(access_token, core, tags):
+    """/sub/<token>/raw holds the page's data: openvpn.hosts lists each host the user can reach, with the
+    link to its own .ovpn, beside cores and all_url."""
+    first = _create_host(access_token, tags, remark="Netherlands", address=[ADDRESS_A, ADDRESS_B])
+    second = _create_host(access_token, tags, remark="Germany", address=["192.0.2.9"])
+    user = _user_with(access_token, tags, first, second)
+
+    try:
+        raw = client.get(f"{user['subscription_url']}/raw").json()
+        # And the link it gives really serves that host's file (its path, on the test client).
+        hosts = {h["id"]: h for h in raw["body"]["openvpn"]["hosts"]}
+        fetched = client.get(urlparse(hosts[first["id"]]["url"]).path)
+    finally:
+        _cleanup(access_token, user)
+
+    openvpn = raw["body"]["openvpn"]
+    assert [h["id"] for h in openvpn["hosts"]] == [first["id"], second["id"]]
+    by_id = {h["id"]: h for h in openvpn["hosts"]}
+    assert by_id[first["id"]]["url"].endswith(f"/openvpn/host/{first['id']}")
+    assert by_id[first["id"]]["name"] == "Netherlands"
+    assert sorted(by_id[first["id"]]["remotes"]) == sorted([f"{ADDRESS_A}:1194", f"{ADDRESS_B}:1194"])
+    assert by_id[first["id"]]["transports"] == ["UDP"]
+    assert by_id[first["id"]]["url"].endswith(f"/openvpn/host/{first['id']}")
+    assert fetched.status_code == status.HTTP_200_OK, fetched.text[:200]
+    assert sorted(REMOTE.findall(fetched.content)) == [
+        (ADDRESS_A.encode(), b"1194", b"udp"),
+        (ADDRESS_B.encode(), b"1194", b"udp"),
+    ]

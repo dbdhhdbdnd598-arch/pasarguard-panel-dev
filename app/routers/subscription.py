@@ -114,6 +114,32 @@ async def user_subscription_openvpn_tcp(
     )
 
 
+@router.get("/{token}/openvpn/host/{host_id}")
+async def user_subscription_openvpn_host(
+    request: Request,
+    token: str,
+    host_id: int,
+    db: AsyncSession = Depends(get_db),
+    headers=Depends(get_subscription_headers),
+):
+    """One host's own ``.ovpn`` for the user: the single file the zip of all hosts holds for that host.
+    Served like ``/openvpn``, so a VPN app imports it from the URL; 404 for a host the user cannot reach."""
+    return await subscription_operator.user_subscription_with_client_type(
+        db,
+        token=token,
+        client_type=ConfigFormat.openvpn,
+        request_url=str(request.url),
+        host_id=host_id,
+        **headers.model_dump(),
+    )
+
+
+@router.get("/{token}/telegram")
+async def user_subscription_telegram(request: Request, token: str, db: AsyncSession = Depends(get_db)):
+    """The user's Telegram proxy links alone, one per line; 404 when the user has none."""
+    return await subscription_operator.user_subscription_telegram(db, token=token, request_url=str(request.url))
+
+
 @router.get("/{token}/openvpn/all")
 async def user_subscription_openvpn_all(
     request: Request,
