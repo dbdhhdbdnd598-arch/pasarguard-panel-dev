@@ -565,6 +565,8 @@ def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, e
         assert revoked.status_code == status.HTTP_200_OK, revoked.text
         third = _stored_settings(user["id"])["password"]
         assert third not in (first, second)
+        # The revoke retired the token the user was created with; its response carries the replacement.
+        sub_url = revoked.json()["subscription_url"]
 
         # Sync the user to a node, down the path a real deployment takes.
         async def _sync():
@@ -576,7 +578,7 @@ def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, e
         assert len(dispatched) == 1, "the sync must reach the node dispatch"
 
         # Serve the .ovpn both ways: by subscription token and to the admin, in both variants.
-        by_token = client.get(f"{user['subscription_url']}/openvpn")
+        by_token = client.get(f"{sub_url}/openvpn")
         assert by_token.status_code == status.HTTP_200_OK and by_token.text.endswith("</auth-user-pass>\n"), (
             by_token.text
         )
@@ -588,7 +590,7 @@ def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, e
         assert inline and inline.group(1) == f"{user['username']}\n{third}", (
             "the profile must carry the current password, or the test proves nothing"
         )
-        split = client.get(f"{user['subscription_url']}/openvpn?variant=split")
+        split = client.get(f"{sub_url}/openvpn?variant=split")
         assert split.status_code == status.HTTP_200_OK and split.content[:2] == b"PK", split.text
         with zipfile.ZipFile(io.BytesIO(split.content)) as archive:
             auth_file = archive.read("openvpn-udp.auth.txt")
