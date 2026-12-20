@@ -23,16 +23,9 @@ test('there is no link without a subscription URL', () => {
   assert.equal(buildOpenVpnLink(undefined, ORIGIN), '')
 })
 
-test('the link is offered only to a user who holds OpenVPN credentials, whatever cores they can reach', () => {
-  // One core or two makes no difference: there is one link, and the zip holds what the user can reach.
-  assert.equal(canDownloadOpenVpnConfig({ proxy_settings: { openvpn: { username: 'ali' } }, openvpn_cores: [{ id: 7, name: 'Only' }] }), true)
-  assert.equal(
-    canDownloadOpenVpnConfig({
-      proxy_settings: { openvpn: { username: 'ali' } },
-      openvpn_cores: [{ id: 9, name: 'Tehran' }, { id: 7, name: 'Amsterdam' }],
-    }),
-    true,
-  )
+test('the link is offered only to a user who holds OpenVPN credentials', () => {
+  // How many cores the user can reach makes no difference: there is one link, and the zip holds what they can reach.
+  assert.equal(canDownloadOpenVpnConfig({ proxy_settings: { openvpn: { username: 'ali' } } }), true)
   assert.equal(canDownloadOpenVpnConfig({ proxy_settings: { openvpn: { username: '' } } }), false)
   assert.equal(canDownloadOpenVpnConfig({ proxy_settings: { openvpn: { username: 7 } } }), false)
   assert.equal(canDownloadOpenVpnConfig(null), false)
