@@ -362,6 +362,7 @@ export default function HostsList({
             dns: host.wireguard_overrides.dns ?? [],
           }
         : undefined,
+      openvpn_endpoints: host.openvpn_endpoints?.map(endpoint => ({ ...endpoint })) ?? undefined,
     }
     form.reset(formData)
     setEditingHost(host)
@@ -405,6 +406,7 @@ export default function HostsList({
         subscription_templates: host.subscription_templates ?? undefined,
         final_mask_settings: host.final_mask_settings ?? undefined,
         cipher_suites: host.cipher_suites ?? undefined,
+        openvpn_endpoints: host.openvpn_endpoints?.map(endpoint => ({ ...endpoint })) ?? undefined,
       }
 
       await createHost(newHost)

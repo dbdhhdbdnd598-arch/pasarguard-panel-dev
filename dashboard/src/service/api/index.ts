@@ -964,6 +964,30 @@ export interface SubscriptionTemplates {
   xray?: number | null;
 }
 
+export type OpenVPNEndpointProtocol = typeof OpenVPNEndpointProtocol[keyof typeof OpenVPNEndpointProtocol];
+
+
+export const OpenVPNEndpointProtocol = {
+  udp: 'udp',
+  tcp: 'tcp',
+} as const;
+
+/**
+ * One way to reach an OpenVPN host: its own address, port and transport.
+ *
+ * Every endpoint of a host becomes a <connection> block in the host's .ovpn, under the PKI of the host's
+ * own core; the OpenVPN client tries them in order and fails over between them.
+ */
+export interface OpenVPNEndpoint {
+  address: string;
+  /**
+     * @minimum 1
+     * @maximum 65535
+     */
+  port: number;
+  protocol: OpenVPNEndpointProtocol;
+}
+
 export interface BaseHost {
   id?: number | null;
   remark: string;
@@ -994,6 +1018,7 @@ export interface BaseHost {
   subscription_templates?: SubscriptionTemplates | null;
   final_mask_settings?: BaseHostFinalMaskSettings;
   cipher_suites?: string | null;
+  openvpn_endpoints?: OpenVPNEndpoint[] | null;
 }
 
 export interface BaseNotificationEnable {
@@ -1655,6 +1680,7 @@ export interface CreateHost {
   subscription_templates?: SubscriptionTemplates | null;
   final_mask_settings?: FinalMask | null;
   cipher_suites?: string | null;
+  openvpn_endpoints?: OpenVPNEndpoint[] | null;
 }
 
 export interface CreateUserFromTemplate {

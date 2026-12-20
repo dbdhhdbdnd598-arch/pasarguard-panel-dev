@@ -22,8 +22,9 @@ import { Cable, ChevronsLeftRightEllipsis, Pencil, GlobeLock, Info, Loader2, Loc
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { hostFormDefaultValues, type HostFormValues } from '@/features/hosts/forms/host-form'
+import { hostFormDefaultValues, normalizeOpenVpnEndpointsForApi, type HostFormValues } from '@/features/hosts/forms/host-form'
 import { LoaderButton } from '@/components/ui/loader-button'
+import { OpenVpnEndpointsField } from '@/features/hosts/components/openvpn-endpoints-field'
 import { XrayStreamFinalmaskFields } from '@/features/core-editor/components/shared/xray-stream-finalmask-editor'
 import { FormRealityFingerprintWarning as RealityFingerprintWarning } from '@/components/common/reality-fingerprint-warning'
 
@@ -129,6 +130,7 @@ const createHostFormDefaults = (): HostFormValues => ({
   http_headers: {},
   alpn: [],
   verify_peer_cert_by_name: [],
+  openvpn_endpoints: undefined,
 })
 
 interface ArrayInputProps {
@@ -539,6 +541,14 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
     }
   }, [form, isWireGuardInbound, selectedInboundTag, editingHost])
 
+  useEffect(() => {
+    // Endpoints belong to an OpenVPN host; another protocol's host never carries them. Only once the
+    // selected inbound is known: while it is still loading, an edited host's saved rows must survive.
+    if (isInboundModeResolved && !isOpenVpnInbound) {
+      form.setValue('openvpn_endpoints', undefined, { shouldDirty: false })
+    }
+  }, [form, isInboundModeResolved, isOpenVpnInbound, selectedInboundTag])
+
   const handleSubmit = async (data: HostFormValues) => {
     setIsSubmitting(true)
     try {
@@ -587,6 +597,9 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
       } else {
         payload.wireguard_overrides = undefined
       }
+
+      // Endpoints are an OpenVPN host's alone: trimmed and blank rows dropped there, never sent for another protocol.
+      payload.openvpn_endpoints = isOpenVpnInbound ? normalizeOpenVpnEndpointsForApi(data.openvpn_endpoints) : undefined
 
       // If SingBox fragment is disabled, clear related fields
       if (!payload.fragment_settings?.sing_box?.fragment && payload.fragment_settings?.sing_box) {
@@ -916,6 +929,7 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                       defaultValue: "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply.",
                     })}
                   </p>
+                  <OpenVpnEndpointsField form={form} />
                 </div>
               ) : shouldRenderMtprotoLayout ? (
                 <div className="mb-6 space-y-4 rounded-sm border px-4 py-3">

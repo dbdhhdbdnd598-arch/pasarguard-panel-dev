@@ -1999,7 +1999,17 @@
       "webAddressHelp": "Each address must be one of the core's WEB vhost domains. WEB links always use port 443, so the port is ignored."
     },
     "openvpn": {
-      "hint": "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply."
+      "hint": "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply.",
+      "endpoints": {
+        "title": "Endpoints",
+        "hint": "Optional. Each row is one address, port and transport the client can connect through, all inside one profile. Every address in the Address field also becomes a connection, so fill this only to give an endpoint its own port or transport.",
+        "list": "OpenVPN endpoints",
+        "address": "Address",
+        "protocol": "Transport",
+        "remove": "Remove endpoint",
+        "add": "Add endpoint",
+        "cap": "A host can have at most {{count}} endpoints."
+      }
     }
   },
   "inbound": "Inbound",
