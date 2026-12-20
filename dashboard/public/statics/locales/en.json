@@ -2002,7 +2002,7 @@
       "hint": "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply.",
       "endpoints": {
         "title": "Endpoints",
-        "hint": "Optional. Each row is one address, port and transport the client can connect through, all inside one profile. Every address in the Address field also becomes a connection, so fill this only to give an endpoint its own port or transport.",
+        "hint": "Optional. Each row is one more address, port and transport the client can try, all inside one profile. The Address and Port above always stay in the profile too: rows are added beside them, never instead of them, so this is how you give the host a second port or transport.",
         "list": "OpenVPN endpoints",
         "address": "Address",
         "protocol": "Transport",

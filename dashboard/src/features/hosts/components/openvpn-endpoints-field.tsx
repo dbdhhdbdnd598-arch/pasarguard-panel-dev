@@ -37,8 +37,7 @@ export function OpenVpnEndpointsField({ form }: OpenVpnEndpointsFieldProps) {
         <p className="text-sm font-medium">{t('hostsDialog.openvpn.endpoints.title', { defaultValue: 'Endpoints' })}</p>
         <p className="text-muted-foreground text-xs">
           {t('hostsDialog.openvpn.endpoints.hint', {
-            defaultValue:
-              'Optional. Each row is one address, port and transport the client can connect through, all inside one profile. Every address in the Address field also becomes a connection, so fill this only to give an endpoint its own port or transport.',
+            defaultValue: "Optional. Each row is one more address, port and transport the client can try, all inside one profile. The Address and Port above always stay in the profile too: rows are added beside them, never instead of them, so this is how you give the host a second port or transport.",
           })}
         </p>
       </div>
