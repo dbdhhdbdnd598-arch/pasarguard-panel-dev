@@ -1,6 +1,8 @@
 import asyncio
 from typing import NamedTuple
 
+from sqlalchemy import delete, select
+
 from app import notification
 from app.core.hosts import host_manager
 from app.core.live_update import node_facing, only_live_parts_changed
@@ -25,7 +27,7 @@ from app.db.crud.wireguard import (
     wg_core_interfaces,
     wg_core_subnets,
 )
-from app.db.models import CoreConfig, CoreType
+from app.db.models import CoreConfig, CoreType, ProxyHost, ProxyInbound, inbounds_groups_association
 from app.models.admin import AdminDetails
 from app.models.certificate import CertificateFingerprintRequest, CertificateFingerprintResponse
 from app.models.core import (
@@ -45,6 +47,7 @@ from app.operation import BaseOperation
 from app.utils.certificate import CertificateFingerprintError, get_certificate_fingerprint
 from app.utils.jwt import get_secret_key
 from app.utils.logger import get_logger
+from app.utils.openvpn import openvpn_core_tags
 from app.utils.reality_scan import RealityScanError, scan_reality_target
 
 logger = get_logger("core-operation")
@@ -350,6 +353,9 @@ class CoreOperation(BaseOperation):
         db_core = await self.get_validated_core_config(db, core_id)
         was_wg = bool(wg_core_interfaces(db_core))
 
+        if db_core.type == CoreType.openvpn:
+            await self._remove_openvpn_inbounds(db, db_core)
+
         await remove_core_config(db, db_core)
         await core_manager.remove_core(db_core.id)
 
@@ -360,6 +366,35 @@ class CoreOperation(BaseOperation):
         if was_wg:
             await self._reconcile_wireguard(db)
         await self._refresh_hosts_from_db(db)
+
+    async def _remove_openvpn_inbounds(self, db: AsyncSession, db_core: CoreConfig) -> None:
+        """Take an OpenVPN core's inbound and hosts out with it.
+
+        An OpenVPN instance is one server, so its tag is an inbound nothing else made. Left behind, the
+        inbound and its hosts have no core to serve them and there is no API to remove them. A tag another
+        core also declares is shared and stays. The group links go too, so no group keeps a dangling tag;
+        the groups and their users are not this request's to delete. All of it is in the delete's own commit.
+        """
+        own_tags = openvpn_core_tags([db_core])
+        other_tags = {
+            tag
+            for core_id, core in (await core_manager.get_cores()).items()
+            if core_id != db_core.id
+            for tag in core.inbounds
+        }
+        doomed = own_tags - other_tags
+
+        if not doomed:
+            return
+        host_ids = (await db.execute(select(ProxyHost.id).where(ProxyHost.inbound_tag.in_(doomed)))).scalars().all()
+        inbound_ids = (await db.execute(select(ProxyInbound.id).where(ProxyInbound.tag.in_(doomed)))).scalars().all()
+        if host_ids:
+            await db.execute(delete(ProxyHost).where(ProxyHost.id.in_(host_ids)))
+        if inbound_ids:
+            await db.execute(
+                delete(inbounds_groups_association).where(inbounds_groups_association.c.inbound_id.in_(inbound_ids))
+            )
+            await db.execute(delete(ProxyInbound).where(ProxyInbound.id.in_(inbound_ids)))
 
     async def bulk_remove_cores(
         self, db: AsyncSession, bulk_cores: BulkCoreSelection, admin: AdminDetails
