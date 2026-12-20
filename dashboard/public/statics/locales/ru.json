@@ -405,7 +405,9 @@
         "outline": "Outline",
         "outlineDescription": "Формат конфигурации Outline VPN",
         "wireguard": "WireGuard",
-        "wireguardDescription": "Формат конфигурации WireGuard"
+        "wireguardDescription": "Формат конфигурации WireGuard",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "Профиль .ovpn, который приложение OpenVPN получает по ссылке подписки"
       },
       "configFormats": {
         "links": "Ссылки",
@@ -416,6 +418,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "Блок"
       },
       "applications": {

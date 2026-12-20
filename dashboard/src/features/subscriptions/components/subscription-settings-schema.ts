@@ -115,7 +115,7 @@ export const subscriptionSchema = z.object({
   rules: z.array(
     z.object({
       pattern: z.string().min(1, 'Pattern is required'),
-      target: z.enum(['links', 'links_base64', 'xray', 'wireguard', 'sing_box', 'clash', 'clash_meta', 'outline', 'block']),
+      target: z.enum(['links', 'links_base64', 'xray', 'wireguard', 'sing_box', 'clash', 'clash_meta', 'outline', 'openvpn', 'block']),
       response_headers: z.record(z.string()).optional(),
     }),
   ),
@@ -130,6 +130,7 @@ export const subscriptionSchema = z.object({
       clash: z.boolean().optional(),
       clash_meta: z.boolean().optional(),
       outline: z.boolean().optional(),
+      openvpn: z.boolean().optional(),
     })
     .optional(),
 })
@@ -143,6 +144,12 @@ export type SubscriptionRuleFormData = SubscriptionFormData['rules'][number]
 export type SubscriptionPlatform = SubscriptionApplicationFormData['platform']
 
 export const defaultSubscriptionRules: SubscriptionRuleFormData[] = [
+  {
+    // First, so nothing shadows it: an OpenVPN app fetching the bare link must get its .ovpn, never the
+    // v2ray subscription. The panel seeds the same rule and adds it to settings stored before it.
+    pattern: '(?i)openvpn',
+    target: 'openvpn',
+  },
   {
     pattern: '^([Cc]lash[\\-\\.]?[Vv]erge|[Cc]lash[\\-\\.]?[Mm]eta|[Ff][Ll][Cc]lash|[Mm]ihomo)',
     target: 'clash_meta',

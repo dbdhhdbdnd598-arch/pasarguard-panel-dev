@@ -363,7 +363,9 @@
         "outline": "Outline",
         "outlineDescription": "Outline VPN 配置格式",
         "wireguard": "WireGuard",
-        "wireguardDescription": "WireGuard 配置格式"
+        "wireguardDescription": "WireGuard 配置格式",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "OpenVPN 应用从订阅链接获取的 .ovpn 配置文件"
       },
       "configFormats": {
         "links": "链接",
@@ -374,6 +376,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "阻止"
       },
       "applications": {

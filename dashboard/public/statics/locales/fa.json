@@ -247,7 +247,9 @@
         "outline": "Outline",
         "outlineDescription": "فرمت پیکربندی Outline VPN",
         "wireguard": "WireGuard",
-        "wireguardDescription": "فرمت پیکربندی وایرگارد"
+        "wireguardDescription": "فرمت پیکربندی وایرگارد",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "فایل ‎.ovpn‎ که برنامهٔ OpenVPN از لینک اشتراک می‌گیرد"
       },
       "configFormats": {
         "links": "لینک‌ها",
@@ -258,6 +260,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "بلاک"
       },
       "applications": {

@@ -2,7 +2,7 @@ import type { SubscriptionSettingsForm } from './subscription-settings-schema'
 import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
 import { FormControl, FormDescription, FormField, FormItem, FormLabel } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
-import { Cat, Code, GlobeLock, ListTree } from 'lucide-react'
+import { Cat, Code, GlobeLock, ListTree, Lock } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 export interface SubscriptionManualFormatsSectionProps {
@@ -145,6 +145,25 @@ export function SubscriptionManualFormatsSection({ form }: SubscriptionManualFor
                   {t('settings.subscriptions.formats.clashMeta')}
                 </FormLabel>
                 <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.clashMetaDescription')}</FormDescription>
+              </div>
+              <FormControl>
+                <Switch checked={field.value} onCheckedChange={field.onChange} />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="manual_sub_request.openvpn"
+          render={({ field }) => (
+            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
+              <div className="space-y-0.5">
+                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
+                  <Lock className="h-4 w-4" />
+                  {t('settings.subscriptions.formats.openvpn')}
+                </FormLabel>
+                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.openvpnDescription')}</FormDescription>
               </div>
               <FormControl>
                 <Switch checked={field.value} onCheckedChange={field.onChange} />

@@ -1,4 +1,4 @@
-import { Cat, CircleOff, Code, GlobeLock, ListTree } from 'lucide-react'
+import { Cat, CircleOff, Code, GlobeLock, ListTree, Lock } from 'lucide-react'
 import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
 
 export const configFormatOptions = [
@@ -10,5 +10,6 @@ export const configFormatOptions = [
   { value: 'clash', label: 'settings.subscriptions.configFormats.clash', icon: Cat },
   { value: 'clash_meta', label: 'settings.subscriptions.configFormats.clash_meta', icon: MihomoIcon },
   { value: 'outline', label: 'settings.subscriptions.configFormats.outline', icon: GlobeLock },
+  { value: 'openvpn', label: 'settings.subscriptions.configFormats.openvpn', icon: Lock },
   { value: 'block', label: 'settings.subscriptions.configFormats.block', icon: CircleOff },
 ]

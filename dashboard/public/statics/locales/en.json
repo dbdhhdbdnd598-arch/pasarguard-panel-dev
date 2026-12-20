@@ -442,7 +442,9 @@
         "outline": "Outline",
         "outlineDescription": "Outline VPN configuration format",
         "wireguard": "WireGuard",
-        "wireguardDescription": "WireGuard configuration format"
+        "wireguardDescription": "WireGuard configuration format",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "The .ovpn profile an OpenVPN app imports from the subscription link"
       },
       "configFormats": {
         "links": "Links",
@@ -453,6 +455,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "Block"
       },
       "applications": {
