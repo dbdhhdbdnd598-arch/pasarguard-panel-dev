@@ -212,11 +212,14 @@ def test_the_public_zip_is_what_a_browser_downloads(two_cores):
 
 def test_the_public_zip_of_a_user_with_one_core_holds_one_file(access_token):
     clear_sub_config_cache()
+    # A tag of this test's own: in a run with parallel workers another test's fixture may hold an inbound
+    # tagged alike at the same time, and a host on that inbound would be a server this user can reach.
+    tag = unique_name("only-udp")
     core = _openvpn_core(
-        access_token, "Only Core", [{"tag": UDP, "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"}]
+        access_token, "Only Core", [{"tag": tag, "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"}]
     )
-    host = _host(access_token, UDP, 1194)
-    group = create_group(access_token, inbound_tags=[UDP])
+    host = _host(access_token, tag, 1194)
+    group = create_group(access_token, inbound_tags=[tag])
     user = create_user(access_token, group_ids=[group["id"]])
     try:
         public = _public(user, "/all")
@@ -242,11 +245,14 @@ def test_the_public_zip_never_displays_inline(two_cores):
 
 def test_a_user_with_one_core_gets_a_zip_of_one_file(access_token):
     clear_sub_config_cache()
+    # A tag of this test's own: in a run with parallel workers another test's fixture may hold an inbound
+    # tagged alike at the same time, and a host on that inbound would be a server this user can reach.
+    tag = unique_name("only-udp")
     core = _openvpn_core(
-        access_token, "Only Core", [{"tag": UDP, "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"}]
+        access_token, "Only Core", [{"tag": tag, "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"}]
     )
-    host = _host(access_token, UDP, 1194)
-    group = create_group(access_token, inbound_tags=[UDP])
+    host = _host(access_token, tag, 1194)
+    group = create_group(access_token, inbound_tags=[tag])
     user = create_user(access_token, group_ids=[group["id"]])
     try:
         files = _unzip(_admin(access_token, user, "/all").content)
