@@ -8,6 +8,7 @@ from jdatetime import date as jd
 
 from app.core.host_preferences import has_custom_order, personalize_hosts
 from app.core.hosts import host_manager
+from app.db import GetDB
 from app.db.crud.wireguard import pick_peer_ip_for_inbound
 from app.db.models import UserStatus
 from app.models.status_emojis import STATUS_EMOJIS
@@ -22,6 +23,7 @@ from app.subscription.config_cache import (
     put_sub_config,
 )
 from app.utils.helpers import has_markup_unsafe_chars, has_oversized_format_spec
+from app.utils.openvpn import openvpn_core_names
 from app.utils.system import readable_size
 
 from . import (
@@ -94,7 +96,8 @@ def _build_subscription_config(
     if config_format == "wireguard":
         return WireGuardConfiguration()
     if config_format.startswith("openvpn"):
-        return OpenVPNConfiguration(*_openvpn_render_options(config_format))
+        variant, transport, core_id = _openvpn_render_options(config_format)
+        return OpenVPNConfiguration(variant, transport, core_id)
     if config_format == "xray":
         return XrayConfiguration(
             xray_template_content=client_templates["XRAY_SUBSCRIPTION_TEMPLATE"],
@@ -103,15 +106,22 @@ def _build_subscription_config(
     return None
 
 
-def _openvpn_render_options(config_format: str) -> tuple[str, str]:
-    """The variant and transport an OpenVPN render format names: ``openvpn[-<transport>][:<variant>]``.
+def _openvpn_render_options(config_format: str) -> tuple[str, str, int | None]:
+    """What an OpenVPN render format names: ``openvpn[-<transport>][:<variant>][:core-<id>]``.
 
-    The format string is also the cache key, so the one-file profile and the zip of the same user never
-    share an entry.
+    The variant is ``inline`` (the default), ``split`` (the two-file zip) or ``all`` (a zip with one file per
+    core); ``core-<id>`` names one core's file. The format string is also the cache key, so no two of a
+    user's profiles ever share an entry.
     """
-    name, _, variant = config_format.partition(":")
-    transport = name.removeprefix("openvpn").removeprefix("-") or "udp"
-    return (variant or INLINE_VARIANT), transport
+    parts = config_format.split(":")
+    transport = parts[0].removeprefix("openvpn").removeprefix("-") or "udp"
+    variant, core_id = INLINE_VARIANT, None
+    for part in parts[1:]:
+        if part.startswith("core-"):
+            core_id = int(part.removeprefix("core-"))
+        else:
+            variant = part
+    return variant, transport, core_id
 
 
 async def generate_subscription(
@@ -561,6 +571,10 @@ async def process_inbounds_and_tags(
     if external_links and isinstance(conf, SHARE_LINK_FORMATS):
         conf.add_share_links(external_links)
 
+    if isinstance(conf, OpenVPNConfiguration):
+        async with GetDB() as db:
+            core_names = await openvpn_core_names(db)
+        return conf.render(core_names=core_names)
     return conf.render()
 
 

@@ -38,6 +38,16 @@ async def get_openvpn_cores(db: AsyncSession) -> list[CoreConfig]:
     return list(result.scalars().all())
 
 
+async def openvpn_core_names(db: AsyncSession | None = None) -> dict[int, str]:
+    """The names of the OpenVPN cores by id, for naming a user's per-core profiles after their cores."""
+    if db is not None:
+        return {core.id: core.name for core in await get_openvpn_cores(db)}
+    from app.db import GetDB
+
+    async with GetDB() as session:
+        return {core.id: core.name for core in await get_openvpn_cores(session)}
+
+
 def openvpn_core_tags(cores: Iterable[CoreConfig]) -> set[str]:
     """Every instance tag of these OpenVPN cores. An instance is one server, so each is an inbound."""
     tags: set[str] = set()

@@ -41,6 +41,8 @@ def mock_db_session(monkeypatch: pytest.MonkeyPatch):
     # get_secret_key is cached, so through the app engine it would leave a pooled
     # connection on a TestClient loop that is closed after the request.
     monkeypatch.setattr("app.utils.jwt.GetDB", GetTestDB)
+    # The per-core profiles are named after the cores, which share.py reads from the database.
+    monkeypatch.setattr("app.subscription.share.GetDB", GetTestDB)
     return db_session
 
 

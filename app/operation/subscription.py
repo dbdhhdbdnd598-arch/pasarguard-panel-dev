@@ -27,7 +27,14 @@ from app.models.subscription import SubscriptionUsageQuery
 from app.models.user import SubscriptionUserResponse, UsersResponseWithInbounds
 from app.settings import hwid_settings, subscription_settings
 from app.subscription import sub_update_buffer as _sub_update_buffer  # noqa: F401  # registers per-worker flush loop
-from app.subscription.openvpn import INLINE_VARIANT, OPENVPN_TRANSPORTS, SPLIT_VARIANT, VARIANTS
+from app.subscription.openvpn import (
+    ALL_VARIANT,
+    INLINE_VARIANT,
+    OPENVPN_TRANSPORTS,
+    SPLIT_VARIANT,
+    VARIANTS,
+    profile_file_stem,
+)
 from app.subscription.share import (
     TELEGRAM_PAGE_LINKS_FORMAT,
     apply_custom_format_variables,
@@ -39,6 +46,7 @@ from app.subscription.share import (
 )
 from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_settings
 from app.utils.logger import get_logger
+from app.utils.openvpn import openvpn_core_names
 from app.utils.performance import phase
 
 from . import BaseOperation
@@ -406,16 +414,33 @@ class SubscriptionOperation(BaseOperation):
         )
 
     @staticmethod
-    async def openvpn_content(
-        user: UsersResponseWithInbounds, variant: str, transport: str, *, randomize_order: bool
-    ) -> str | bytes:
-        """The rendered profile, or nothing when the user has no OpenVPN host on that transport."""
+    def openvpn_render_format(
+        transport: str = "udp", *, variant: str = INLINE_VARIANT, core_id: int | None = None
+    ) -> str:
+        """The render format, which is also the cache key: ``openvpn[-<transport>][:<variant>][:core-<id>]``.
+
+        Every profile of a user is one string of its own, so a core's file, the default, the split zip and
+        the zip of all cores never share a cache entry.
+        """
         config_format = "openvpn" if transport == "udp" else f"openvpn-{transport}"
-        if variant == SPLIT_VARIANT:
-            config_format = f"{config_format}:{SPLIT_VARIANT}"
+        if core_id is not None:
+            return f"{config_format}:core-{core_id}"
+        return f"{config_format}:{variant}" if variant != INLINE_VARIANT else config_format
+
+    @classmethod
+    async def openvpn_content(
+        cls,
+        user: UsersResponseWithInbounds,
+        transport: str = "udp",
+        *,
+        randomize_order: bool,
+        variant: str = INLINE_VARIANT,
+        core_id: int | None = None,
+    ) -> str | bytes:
+        """The rendered profile, or nothing when the user has no OpenVPN host to put in it."""
         return await generate_subscription(
             user=user,
-            config_format=config_format,
+            config_format=cls.openvpn_render_format(transport, variant=variant, core_id=core_id),
             as_base64=False,
             randomize_order=randomize_order,
         )
@@ -436,7 +461,7 @@ class SubscriptionOperation(BaseOperation):
         randomize_order = (await subscription_settings()).randomize_order
         transports = []
         for transport in OPENVPN_TRANSPORTS:
-            content = await self.openvpn_content(user, INLINE_VARIANT, transport, randomize_order=randomize_order)
+            content = await self.openvpn_content(user, transport, randomize_order=randomize_order)
             if content:
                 profile = content.decode() if isinstance(content, bytes) else content
                 transports.append(
@@ -472,31 +497,55 @@ class SubscriptionOperation(BaseOperation):
         *,
         variant: str = INLINE_VARIANT,
         transport: str = "udp",
+        core_id: int | None = None,
         filename: str = "openvpn.ovpn",
+        core_names: dict[int, str] | None = None,
     ) -> Response:
-        """A user's OpenVPN access, as the one-file profile by default or as the two-file zip.
+        """A user's OpenVPN access: by default the one-file profile, or the two-file zip, one core's file, or a
+        zip with one file per core.
 
-        A VPN app imports this from a URL, so the profile is served without forcing a download. A user
-        with no OpenVPN credentials gets 404: an empty file would only confuse the app that fetched it.
+        A VPN app imports the profile from a URL, so a profile is served without forcing a download. A user
+        with no OpenVPN access, or who cannot reach the asked-for core, gets 404: an empty file would only
+        confuse the app that fetched it.
         """
         if variant not in VARIANTS or transport not in OPENVPN_TRANSPORTS:
             await self.raise_error(message="Unknown OpenVPN variant", code=422)
+        if core_id is not None and variant != INLINE_VARIANT:
+            # A core's file is the one-file profile; there is no per-core split zip or all-cores file of one core.
+            await self.raise_error(message="A core's profile has no variant", code=422)
         content = await self.openvpn_content(
-            user, variant, transport, randomize_order=(await subscription_settings()).randomize_order
+            user,
+            transport,
+            randomize_order=(await subscription_settings()).randomize_order,
+            variant=variant,
+            core_id=core_id,
         )
         if not content:
             await self.raise_error(message="Not Found", code=404)
-        stem = self.download_file_stem(filename)
+        user_stem = self.download_file_stem(user.username)
+        if variant == ALL_VARIANT:
+            return Response(
+                content=content,
+                media_type=self.OPENVPN_MEDIA_TYPES[SPLIT_VARIANT],
+                headers={"Content-Disposition": f'attachment; filename="{user_stem}-openvpn.zip"'},
+            )
         if variant == SPLIT_VARIANT:
             return Response(
                 content=content,
                 media_type=self.OPENVPN_MEDIA_TYPES[SPLIT_VARIANT],
-                headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'},
+                headers={"Content-Disposition": f'attachment; filename="{self.download_file_stem(filename)}.zip"'},
+            )
+        if core_id is not None:
+            core_stem = profile_file_stem((core_names or {}).get(core_id, ""))
+            return Response(
+                content=content,
+                media_type=self.OPENVPN_MEDIA_TYPES[INLINE_VARIANT],
+                headers={"Content-Disposition": f'inline; filename="{user_stem}-openvpn-{core_stem}.ovpn"'},
             )
         return Response(
             content=content,
             media_type=self.OPENVPN_MEDIA_TYPES[INLINE_VARIANT],
-            headers={"Content-Disposition": f'inline; filename="{stem}.ovpn"'},
+            headers={"Content-Disposition": f'inline; filename="{self.download_file_stem(filename)}.ovpn"'},
         )
 
     async def fetch_page_links(self, user: UsersResponseWithInbounds) -> list[str]:
@@ -732,6 +781,7 @@ class SubscriptionOperation(BaseOperation):
         x_device_model: str | None = None,
         variant: str | None = None,
         transport: str = "udp",
+        core_id: int | None = None,
     ):
         """Provides a subscription link based on the specified client type (e.g., Clash, V2Ray)."""
         sub_settings: SubSettings = await subscription_settings()
@@ -762,7 +812,13 @@ class SubscriptionOperation(BaseOperation):
 
         if client_type == ConfigFormat.openvpn:
             with phase("subscription.render"):
-                return await self.fetch_openvpn(user, variant=variant or INLINE_VARIANT, transport=transport)
+                return await self.fetch_openvpn(
+                    user,
+                    variant=variant or INLINE_VARIANT,
+                    transport=transport,
+                    core_id=core_id,
+                    core_names=await openvpn_core_names(db),
+                )
 
         response_headers = await self._build_config_headers(
             user,

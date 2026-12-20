@@ -190,11 +190,11 @@ def test_the_core_name_becomes_a_file_safe_slug(name, stem):
 
 
 def test_the_zip_holds_one_ovpn_per_core():
-    conf = OpenVPNConfiguration(variant=INLINE_VARIANT)
+    conf = OpenVPNConfiguration(variant="all")
     for address, inbound in _two_cores():
         conf.add(inbound.remark, address, inbound, _settings())
 
-    with zipfile.ZipFile(io.BytesIO(conf.render_all(core_names=CORE_NAMES))) as archive:
+    with zipfile.ZipFile(io.BytesIO(conf.render(core_names=CORE_NAMES))) as archive:
         assert archive.testzip() is None
         names = archive.namelist()
 

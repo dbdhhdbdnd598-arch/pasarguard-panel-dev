@@ -8,6 +8,7 @@ from app.operation import OperatorType
 from app.operation.core import CoreOperation
 from app.operation.subscription import SubscriptionOperation
 from app.operation.user import UserOperation
+from app.utils.openvpn import openvpn_core_names
 from app.utils.performance import phase
 
 from .authentication import require_permission
@@ -42,17 +43,38 @@ async def rotate_openvpn_pki(
     return await core_operator.rotate_openvpn_pki(db, core_id, admin)
 
 
+@router.get("/api/user/by-id/{user_id}/openvpn/all")
+async def get_user_openvpn_all(
+    user_id: int,
+    admin: AdminDetails = Depends(require_permission("users", "read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """A zip with one .ovpn per OpenVPN core the user can reach, each holding every instance of its core.
+
+    It holds that user's OpenVPN password, so it is served to the authenticated admin only.
+    """
+    return await _user_openvpn(user_id, admin, db, variant="all")
+
+
 @router.get("/api/user/by-id/{user_id}/openvpn")
 async def get_user_openvpn_config(
     user_id: int,
     variant: Literal["inline", "split"] = "inline",
+    core: int | None = None,
     admin: AdminDetails = Depends(require_permission("users", "read")),
     db: AsyncSession = Depends(get_db),
 ):
     """The user's OpenVPN access: one .ovpn with the credentials inline, or the two-file zip OpenVPN 2.4/2.5 need.
 
-    It holds that user's OpenVPN password, so it is served to the authenticated admin only.
+    With `core`, the .ovpn is that one core's, holding every instance of the core. It holds that user's
+    OpenVPN password, so it is served to the authenticated admin only.
     """
+    return await _user_openvpn(user_id, admin, db, variant=variant, core_id=core)
+
+
+async def _user_openvpn(
+    user_id: int, admin: AdminDetails, db: AsyncSession, *, variant: str, core_id: int | None = None
+):
     db_user = await user_operator.get_validated_user_by_id(
         db, user_id, admin, load_usage_logs=False, scope_action="read"
     )
@@ -62,5 +84,7 @@ async def get_user_openvpn_config(
         return await subscription_operator.fetch_openvpn(
             user,
             variant=variant,
+            core_id=core_id,
             filename=f"{user.username}-openvpn.ovpn",
+            core_names=await openvpn_core_names(db),
         )

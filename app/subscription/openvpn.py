@@ -9,7 +9,9 @@ from app.models.subscription import SubscriptionInboundData
 # only that form is one file, which is what a VPN app imports from a URL.
 INLINE_VARIANT = "inline"
 SPLIT_VARIANT = "split"
-VARIANTS = (INLINE_VARIANT, SPLIT_VARIANT)
+# One file per core the user can reach, as a zip.
+ALL_VARIANT = "all"
+VARIANTS = (INLINE_VARIANT, SPLIT_VARIANT, ALL_VARIANT)
 OPENVPN_TRANSPORTS = ("udp", "tcp")
 
 # The credentials file of the split variant: the same name as the .ovpn, so the two travel together. The name
@@ -348,11 +350,13 @@ class OpenVPNConfiguration:
     into the output. ``render`` returns ``b""`` when there is nothing to serve.
     """
 
-    def __init__(self, variant: str = INLINE_VARIANT, protocol: str = "udp"):
+    def __init__(self, variant: str = INLINE_VARIANT, protocol: str = "udp", core_id: int | None = None):
         if variant not in VARIANTS:
             raise ValueError(f"unknown OpenVPN variant {variant!r}")
         self.variant = variant
         self.protocol = protocol
+        # Set for a per-core file: the profile holds that core's servers only.
+        self.core_id = core_id
         self.proxy_remarks: list[str] = []
         self.remotes: list[tuple[str, SubscriptionInboundData]] = []
         self.settings: dict = {}
@@ -364,17 +368,16 @@ class OpenVPNConfiguration:
         self.remotes.append((address, inbound))
         self.proxy_remarks.append(remark)
 
-    def render(self) -> bytes:
+    def render(self, core_names: dict[int, str] | None = None) -> bytes:
         if not self.remotes or not (self.settings.get("username") and self.settings.get("password")):
             return b""
+        if self.core_id is not None:
+            files = openvpn_core_profiles(self.remotes, self.settings, core_id=self.core_id, core_names=core_names)
+            return files[next(iter(files))].encode() if files else b""
+        if self.variant == ALL_VARIANT:
+            files = openvpn_core_profiles(self.remotes, self.settings, core_names=core_names)
+            return zip_files(files) if files else b""
         if self.variant == SPLIT_VARIANT:
             files = openvpn_files(self.remotes, self.settings)
             return zip_files(files) if files else b""
         return openvpn_profile(self.remotes, self.settings, protocol=self.protocol).encode()
-
-    def render_all(self, *, core_names: dict[int, str] | None = None) -> bytes:
-        """A zip holding one ``.ovpn`` per core the user can reach, or ``b""`` when there is nothing to serve."""
-        if not self.remotes or not (self.settings.get("username") and self.settings.get("password")):
-            return b""
-        files = openvpn_core_profiles(self.remotes, self.settings, core_names=core_names)
-        return zip_files(files) if files else b""
