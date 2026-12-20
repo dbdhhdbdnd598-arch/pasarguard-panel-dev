@@ -17,8 +17,8 @@ import {
   type OpenVpnCoreDraft,
 } from '@/features/core-editor/kit/openvpn-config'
 
-const udpInstance = { tag: 'vpn-udp', protocol: 'udp', port: 1194, network: '10.8.0.0/24', cipher: 'AES-256-GCM', auth: 'SHA256', keepalive: '10 60', max_clients: 0, dns_servers: ['1.1.1.1'], redirect_gateway: false, tun_mtu: 0 }
-const tcpInstance = { tag: 'vpn-tcp', protocol: 'tcp', port: 443, network: '10.9.0.0/24', cipher: 'CHACHA20-POLY1305', auth: 'SHA512', keepalive: '30 120', max_clients: 100, dns_servers: [], redirect_gateway: true, tun_mtu: 1400 }
+const udpInstance = { tag: 'vpn-udp', protocol: 'udp', port: 1194, network: '10.8.0.0/24', cipher: 'AES-256-GCM', auth: 'SHA256', keepalive: '10 60', max_clients: 0, dns_servers: ['1.1.1.1'], redirect_gateway: false, tun_mtu: 0, client_to_client: true, tcp_nodelay: false, reneg_sec: 7200, sndbuf: 393216, rcvbuf: 262144, verb: 4, tls_version_min: '1.2', tls_groups: ['secp384r1', 'X25519'] }
+const tcpInstance = { tag: 'vpn-tcp', protocol: 'tcp', port: 443, network: '10.9.0.0/24', cipher: 'CHACHA20-POLY1305', auth: 'SHA512', keepalive: '30 120', max_clients: 100, dns_servers: [], redirect_gateway: true, tun_mtu: 1400, client_to_client: false, tcp_nodelay: true, reneg_sec: 0, sndbuf: 0, rcvbuf: 0, verb: 0, tls_version_min: '', tls_groups: [] }
 const storedPki = { ca_cert: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n', server_cert: 'cert', server_key: 'sealed:abc', tls_crypt_key: 'key' }
 const storedConfig = { instances: [udpInstance, tcpInstance], pki: storedPki }
 
@@ -43,6 +43,14 @@ test('a new instance has the panel defaults: udp on 1194, AES-256-GCM, SHA256, n
     dnsServers: [],
     redirectGateway: false,
     tunMtu: 0,
+    clientToClient: false,
+    tcpNodelay: true,
+    renegSec: 0,
+    sndbuf: 0,
+    rcvbuf: 0,
+    verb: 0,
+    tlsVersionMin: '',
+    tlsGroups: [],
   })
   assert.deepEqual([...OPENVPN_CIPHERS], ['AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305'])
   assert.deepEqual([...OPENVPN_AUTHS], ['SHA256', 'SHA384', 'SHA512'])
@@ -52,7 +60,8 @@ test('a stored core becomes a draft, and no key material survives the conversion
   const result = openVpnConfigToDraft(storedConfig)
   assert.equal(result.ok, true)
   if (!result.ok) return
-  assert.deepEqual(result.draft.instances[1], { tag: 'vpn-tcp', protocol: 'tcp', port: 443, network: '10.9.0.0/24', cipher: 'CHACHA20-POLY1305', auth: 'SHA512', keepalive: '30 120', maxClients: 100, dnsServers: [], redirectGateway: true, tunMtu: 1400 })
+  assert.deepEqual(result.draft.instances[1], { tag: 'vpn-tcp', protocol: 'tcp', port: 443, network: '10.9.0.0/24', cipher: 'CHACHA20-POLY1305', auth: 'SHA512', keepalive: '30 120', maxClients: 100, dnsServers: [], redirectGateway: true, tunMtu: 1400, clientToClient: false, tcpNodelay: true, renegSec: 0, sndbuf: 0, rcvbuf: 0, verb: 0, tlsVersionMin: '', tlsGroups: [] })
+  assert.deepEqual(result.draft.instances[0], { ...result.draft.instances[1], tag: 'vpn-udp', protocol: 'udp', port: 1194, network: '10.8.0.0/24', cipher: 'AES-256-GCM', auth: 'SHA256', keepalive: '10 60', maxClients: 0, dnsServers: ['1.1.1.1'], redirectGateway: false, tunMtu: 0, clientToClient: true, tcpNodelay: false, renegSec: 7200, sndbuf: 393216, rcvbuf: 262144, verb: 4, tlsVersionMin: '1.2', tlsGroups: ['secp384r1', 'X25519'] })
   assert.deepEqual(result.draft.instances[0].dnsServers, ['1.1.1.1'])
   assert.deepEqual(result.draft.pki, { generated: true, caReference: caReference(storedPki.ca_cert) })
   assert.equal(JSON.stringify(result.draft).includes('sealed:abc'), false)

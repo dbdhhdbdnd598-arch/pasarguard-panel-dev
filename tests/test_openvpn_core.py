@@ -17,7 +17,12 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from app.core.openvpn import (
     ALLOWED_AUTHS,
     ALLOWED_CIPHERS,
+    ALLOWED_TLS_GROUPS,
+    ALLOWED_TLS_VERSIONS_MIN,
     MAX_INSTANCES,
+    MAX_RENEG_SEC,
+    MAX_SOCKET_BUFFER,
+    MIN_SOCKET_BUFFER,
     OpenVPNConfig,
     OpenVPNKeyStore,
     SealedKeyError,
@@ -253,10 +258,15 @@ class TestConfigAllowLists:
 
     def test_node_contract_snapshot_matches_the_node_source(self):
         from tests.openvpn_node_contract import (
+            NODE_ALLOWED_TLS_GROUPS,
+            NODE_ALLOWED_TLS_VERSIONS_MIN,
             NODE_MAX_INSTANCES,
             NODE_MAX_PREFIX_BITS,
+            NODE_MAX_RENEG_SEC,
+            NODE_MAX_SOCKET_BUFFER,
             NODE_MAX_TUN_MTU,
             NODE_MIN_PREFIX_BITS,
+            NODE_MIN_SOCKET_BUFFER,
             NODE_MIN_TUN_MTU,
             node_contract_from_source,
             node_source_available,
@@ -272,6 +282,13 @@ class TestConfigAllowLists:
         assert live["min_prefix_bits"] == NODE_MIN_PREFIX_BITS == 24
         assert live["max_prefix_bits"] == NODE_MAX_PREFIX_BITS == 30
         assert live["max_instances"] == NODE_MAX_INSTANCES == MAX_INSTANCES
+        assert live["tls_versions_min"] == NODE_ALLOWED_TLS_VERSIONS_MIN
+        assert live["tls_groups"] == NODE_ALLOWED_TLS_GROUPS
+        assert set(live["tls_versions_min"]) == set(ALLOWED_TLS_VERSIONS_MIN)
+        assert set(live["tls_groups"]) == set(ALLOWED_TLS_GROUPS)
+        assert live["max_reneg_sec"] == NODE_MAX_RENEG_SEC == MAX_RENEG_SEC == 86400
+        assert live["min_socket_buffer"] == NODE_MIN_SOCKET_BUFFER == MIN_SOCKET_BUFFER
+        assert live["max_socket_buffer"] == NODE_MAX_SOCKET_BUFFER == MAX_SOCKET_BUFFER == 1 << 24
 
     @pytest.mark.parametrize("cipher", ["BF-CBC", "none", " aes-256-gcm", "AES-256-GCM\nscript-security 2"])
     def test_rejects_a_cipher_outside_the_node_contract(self, cipher):
@@ -318,8 +335,23 @@ class TestConfigAllowLists:
             "dns_servers",
             "redirect_gateway",
             "tun_mtu",
+            "client_to_client",
+            "tcp_nodelay",
+            "reneg_sec",
+            "sndbuf",
+            "rcvbuf",
+            "verb",
+            "tls_version_min",
+            "tls_groups",
         }
         assert instance["cipher"] == "AES-256-GCM" and instance["auth"] == "SHA256"
+        # The server-side settings are written out too, each at its default: the node refuses a field it
+        # does not know and writes the ones it knows, so both sides must agree on every one of them.
+        assert instance["client_to_client"] is False
+        assert instance["tcp_nodelay"] is None  # not set: the node writes tcp-nodelay unless turned off
+        assert instance["reneg_sec"] == 0 and instance["sndbuf"] == 0 and instance["rcvbuf"] == 0
+        assert instance["verb"] == 0  # 0 means the node's own default (3)
+        assert instance["tls_version_min"] == "" and instance["tls_groups"] == []
 
 
 class TestConfigRejects:
@@ -376,6 +408,27 @@ class TestConfigRejects:
             ("max_clients", True),
             ("dns_servers", ["not-an-ip"]),
             ("dns_servers", ["8.8.8.8\nscript-security 2"]),
+            ("client_to_client", "yes"),
+            ("client_to_client", 1),
+            ("tcp_nodelay", "true"),
+            ("tcp_nodelay", 0),
+            ("reneg_sec", -1),
+            ("reneg_sec", 86401),
+            ("reneg_sec", "3600"),
+            ("sndbuf", 1),
+            ("sndbuf", 1 << 25),
+            ("sndbuf", 1.5),
+            ("rcvbuf", 65535),
+            ("verb", 12),
+            ("verb", -1),
+            ("verb", True),
+            ("tls_version_min", "1.0"),
+            ("tls_version_min", "1.3-or-1.2"),
+            ("tls_version_min", ["1.2"]),
+            ("tls_groups", "secp384r1"),
+            ("tls_groups", ["secp384r1;drop"]),
+            ("tls_groups", ["bogus-curve"]),
+            ("tls_groups", [13]),
             ("dns_servers", "8.8.8.8"),
             ("dns_servers", [8808]),
             ("dns_servers", ["8.8.8.8:53"]),

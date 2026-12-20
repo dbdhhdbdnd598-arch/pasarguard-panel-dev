@@ -8,6 +8,25 @@ export const OPENVPN_MAX_CLIENTS = 4294967295
 export const OPENVPN_MIN_TUN_MTU = 576
 export const OPENVPN_MAX_TUN_MTU = 9000
 export const OPENVPN_MAX_INSTANCES = 16
+// The server-side settings (node 2e7debc), with the node's own bounds.
+export const OPENVPN_MAX_RENEG_SEC = 86400
+export const OPENVPN_MIN_SOCKET_BUFFER = 65536
+export const OPENVPN_MAX_SOCKET_BUFFER = 1 << 24
+export const OPENVPN_MAX_VERB = 11
+export const OPENVPN_ALLOWED_TLS_VERSIONS_MIN = ['1.2', '1.3'] as const
+export const OPENVPN_ALLOWED_TLS_GROUPS = [
+  'X25519',
+  'X448',
+  'secp256r1',
+  'secp384r1',
+  'secp521r1',
+  'prime256v1',
+  'brainpoolP256r1',
+  'brainpoolP384r1',
+  'brainpoolP512r1',
+] as const
+export type OpenVpnTlsVersionMin = (typeof OPENVPN_ALLOWED_TLS_VERSIONS_MIN)[number]
+export type OpenVpnTlsGroup = (typeof OPENVPN_ALLOWED_TLS_GROUPS)[number]
 const MIN_PREFIX_BITS = 24
 const MAX_PREFIX_BITS = 30
 
@@ -33,6 +52,21 @@ export type OpenVpnInstanceDraft = {
   redirectGateway: boolean
   /** 0 is OpenVPN's default. */
   tunMtu: number
+  /** Let clients reach each other through the server. Off: most users only need the server's route out. */
+  clientToClient: boolean
+  /** On: it only lowers latency on tcp, and OpenVPN accepts the directive on udp without effect. */
+  tcpNodelay: boolean
+  /** Seconds between key renegotiations; 0 is OpenVPN's default (3600). */
+  renegSec: number
+  /** Socket buffers in bytes; 0 leaves them to the system. */
+  sndbuf: number
+  rcvbuf: number
+  /** The server's own log level; 0 is the node's default (3). */
+  verb: number
+  /** The lowest TLS version clients may use; '' is OpenVPN's default. */
+  tlsVersionMin: OpenVpnTlsVersionMin | ''
+  /** The groups the TLS handshake may use, in order of preference; [] is OpenSSL's own list. */
+  tlsGroups: OpenVpnTlsGroup[]
 }
 
 export type OpenVpnInstanceField = keyof OpenVpnInstanceDraft
@@ -61,6 +95,14 @@ export const createDefaultOpenVpnInstance = (): OpenVpnInstanceDraft => ({
   dnsServers: [],
   redirectGateway: false,
   tunMtu: 0,
+  clientToClient: false,
+  tcpNodelay: true,
+  renegSec: 0,
+  sndbuf: 0,
+  rcvbuf: 0,
+  verb: 0,
+  tlsVersionMin: '',
+  tlsGroups: [],
 })
 
 export const createNewOpenVpnDraft = (): OpenVpnCoreDraft => ({
@@ -102,6 +144,12 @@ function storedInteger(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) ? value : fallback
 }
 
+function storedChoices<T extends string>(value: unknown, allowed: readonly T[]): T[] {
+  if (!Array.isArray(value)) return []
+  const known = allowed as readonly string[]
+  return value.filter((entry): entry is T => typeof entry === 'string' && known.includes(entry))
+}
+
 /**
  * The stored core config as a draft. Only `instances` and the public PKI status cross into the editor: a
  * stored `pki` also holds the sealed server key, which the dashboard must never carry.
@@ -126,6 +174,15 @@ export function openVpnConfigToDraft(raw: unknown): { ok: true; draft: OpenVpnCo
       dnsServers: Array.isArray(instance.dns_servers) ? instance.dns_servers.filter((entry): entry is string => typeof entry === 'string') : [],
       redirectGateway: instance.redirect_gateway === true,
       tunMtu: storedInteger(instance.tun_mtu, fallback.tunMtu),
+      clientToClient: instance.client_to_client === true,
+      // null, or a core stored before the field existed, is "not turned off": the node writes it then.
+      tcpNodelay: instance.tcp_nodelay !== false,
+      renegSec: storedInteger(instance.reneg_sec, fallback.renegSec),
+      sndbuf: storedInteger(instance.sndbuf, fallback.sndbuf),
+      rcvbuf: storedInteger(instance.rcvbuf, fallback.rcvbuf),
+      verb: storedInteger(instance.verb, fallback.verb),
+      tlsVersionMin: choice(instance.tls_version_min, OPENVPN_ALLOWED_TLS_VERSIONS_MIN, fallback.tlsVersionMin),
+      tlsGroups: storedChoices(instance.tls_groups, OPENVPN_ALLOWED_TLS_GROUPS),
     } satisfies OpenVpnInstanceDraft
   })
   return { ok: true, draft: { instances, pki: readOpenVpnPublicPki(config.pki) } }
@@ -176,6 +233,14 @@ export function openVpnInstanceIssues(instance: OpenVpnInstanceDraft): OpenVpnIn
   if (!instance.dnsServers.every(entry => entry.trim() === '' || ipv4ToNumber(entry.trim()) !== null)) issues.push('dnsServers')
   const mtu = instance.tunMtu
   if (!Number.isInteger(mtu) || (mtu !== 0 && (mtu < OPENVPN_MIN_TUN_MTU || mtu > OPENVPN_MAX_TUN_MTU))) issues.push('tunMtu')
+  if (!Number.isInteger(instance.renegSec) || instance.renegSec < 0 || instance.renegSec > OPENVPN_MAX_RENEG_SEC) issues.push('renegSec')
+  for (const field of ['sndbuf', 'rcvbuf'] as const) {
+    const value = instance[field]
+    if (!Number.isInteger(value) || (value !== 0 && (value < OPENVPN_MIN_SOCKET_BUFFER || value > OPENVPN_MAX_SOCKET_BUFFER))) issues.push(field)
+  }
+  if (!Number.isInteger(instance.verb) || instance.verb < 0 || instance.verb > OPENVPN_MAX_VERB) issues.push('verb')
+  if (instance.tlsVersionMin !== '' && !(OPENVPN_ALLOWED_TLS_VERSIONS_MIN as readonly string[]).includes(instance.tlsVersionMin)) issues.push('tlsVersionMin')
+  if (!instance.tlsGroups.every(group => (OPENVPN_ALLOWED_TLS_GROUPS as readonly string[]).includes(group))) issues.push('tlsGroups')
   return issues
 }
 
@@ -192,6 +257,14 @@ function toStoredInstance(instance: OpenVpnInstanceDraft) {
     dns_servers: instance.dnsServers.map(entry => entry.trim()).filter(entry => entry !== ''),
     redirect_gateway: instance.redirectGateway,
     tun_mtu: instance.tunMtu,
+    client_to_client: instance.clientToClient,
+    tcp_nodelay: instance.tcpNodelay,
+    reneg_sec: instance.renegSec,
+    sndbuf: instance.sndbuf,
+    rcvbuf: instance.rcvbuf,
+    verb: instance.verb,
+    tls_version_min: instance.tlsVersionMin,
+    tls_groups: instance.tlsGroups,
   }
 }
 

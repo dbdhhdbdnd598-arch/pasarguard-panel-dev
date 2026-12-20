@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import zipfile
+from typing import ClassVar
 
 import pytest
 from fastapi import status
@@ -404,3 +405,69 @@ def test_an_admin_with_the_permissions_is_allowed(access_token, core, user_with_
         assert download.status_code == status.HTTP_200_OK, download.text
     finally:
         client.delete(f"/api/admin-role/{role_id}", headers=auth_headers(access_token))
+
+
+class TestServerSettingsEndpoint:
+    """The server-side settings of an instance (node 2e7debc): saved through the API, read back, and a
+    value the node would refuse is a 422 here, before it reaches any node."""
+
+    EVERY_SETTING: ClassVar[dict] = {
+        "client_to_client": True,
+        "tcp_nodelay": False,
+        "reneg_sec": 7200,
+        "sndbuf": 393216,
+        "rcvbuf": 262144,
+        "verb": 4,
+        "tls_version_min": "1.2",
+        "tls_groups": ["secp384r1", "X25519"],
+    }
+
+    def test_every_server_setting_is_saved_and_read_back(self, access_token):
+        core = _create_openvpn_core(access_token, **self.EVERY_SETTING)
+        try:
+            body = _get(access_token, f"/api/core/{core['id']}/openvpn").json()
+        finally:
+            delete_core(access_token, core["id"])
+        instance = body["instances"][0]
+        for field, value in self.EVERY_SETTING.items():
+            assert instance[field] == value, field
+
+    def test_the_server_settings_are_written_at_their_defaults_when_the_admin_sets_none(self, access_token, core):
+        instance = _get(access_token, f"/api/core/{core['id']}/openvpn").json()["instances"][0]
+        assert instance["client_to_client"] is False
+        assert instance["tcp_nodelay"] is None
+        assert instance["reneg_sec"] == 0 and instance["sndbuf"] == 0 and instance["rcvbuf"] == 0
+        assert instance["verb"] == 0
+        assert instance["tls_version_min"] == "" and instance["tls_groups"] == []
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("client_to_client", "yes"),
+            ("tcp_nodelay", "no"),
+            ("reneg_sec", 86401),
+            ("reneg_sec", -1),
+            ("sndbuf", 1024),
+            ("rcvbuf", 1 << 25),
+            ("verb", 12),
+            ("tls_version_min", "1.0"),
+            ("tls_version_min", "1.3-or-1.2"),
+            ("tls_groups", "secp384r1"),
+            ("tls_groups", ["secp384r1;script-security 2"]),
+            ("tls_groups", ["bogus-curve"]),
+        ],
+    )
+    def test_a_server_setting_the_node_would_refuse_is_422(self, access_token, field, value):
+        from tests.api.test_user_openvpn import _openvpn_core_config
+
+        response = client.post(
+            "/api/core",
+            headers=auth_headers(access_token),
+            json={
+                "name": unique_name("openvpn"),
+                "type": "openvpn",
+                "config": _openvpn_core_config(**{field: value}),
+            },
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, (field, value, response.text[:200])
+        assert field in response.text, response.text[:200]  # the message names the field

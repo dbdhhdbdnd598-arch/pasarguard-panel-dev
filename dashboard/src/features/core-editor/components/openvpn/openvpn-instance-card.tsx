@@ -2,8 +2,9 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { OPENVPN_AUTHS, OPENVPN_CIPHERS, OPENVPN_MAX_CLIENTS, OPENVPN_MAX_TUN_MTU, OPENVPN_PROTOCOLS, type OpenVpnInstanceDraft, type OpenVpnInstanceField } from '@/features/core-editor/kit/openvpn-config'
+import { OPENVPN_ALLOWED_TLS_VERSIONS_MIN, OPENVPN_AUTHS, OPENVPN_CIPHERS, OPENVPN_MAX_CLIENTS, OPENVPN_MAX_RENEG_SEC, OPENVPN_MAX_SOCKET_BUFFER, OPENVPN_MAX_TUN_MTU, OPENVPN_MAX_VERB, OPENVPN_PROTOCOLS, type OpenVpnInstanceDraft, type OpenVpnInstanceField } from '@/features/core-editor/kit/openvpn-config'
 import { cn } from '@/lib/utils'
 import { Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -30,7 +31,7 @@ export function OpenVpnInstanceCard({ index, instance, invalidFields, canRemove,
   const id = (field: OpenVpnInstanceField) => `openvpn-instance-${index}-${field}`
   const invalid = (field: OpenVpnInstanceField) => invalidFields.has(field)
 
-  const numberField = (field: 'port' | 'maxClients' | 'tunMtu', raw: string) => {
+  const numberField = (field: 'port' | 'maxClients' | 'tunMtu' | 'renegSec' | 'sndbuf' | 'rcvbuf' | 'verb', raw: string) => {
     const value = parseWholeNumber(raw)
     if (value !== null) onChange({ [field]: value } as Partial<OpenVpnInstanceDraft>)
   }
@@ -153,6 +154,88 @@ export function OpenVpnInstanceCard({ index, instance, invalidFields, canRemove,
             <span className="text-muted-foreground block text-xs font-normal">{t('coreEditor.openvpn.field.redirectGatewayHint', { defaultValue: 'Clients send all their traffic through this server. Off lets them reach only the VPN network.' })}</span>
           </Label>
           <Checkbox id={id('redirectGateway')} checked={instance.redirectGateway} disabled={disabled} onCheckedChange={checked => onChange({ redirectGateway: checked === true })} />
+        </div>
+
+        <h4 className="text-muted-foreground pt-2 text-xs font-medium tracking-wide uppercase sm:col-span-2">
+          {t('coreEditor.openvpn.serverSettings.title', { defaultValue: 'Server settings' })}
+        </h4>
+        <p className="text-muted-foreground text-xs sm:col-span-2">
+          {t('coreEditor.openvpn.serverSettings.hint', { defaultValue: 'Written into the server configuration. Leave a field at 0 or empty to keep the OpenVPN default.' })}
+        </p>
+        <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+          <Label htmlFor={id('clientToClient')} className="font-normal">
+            {t('coreEditor.openvpn.field.clientToClient', { defaultValue: 'Let clients reach each other' })}
+            <span className="text-muted-foreground block text-xs font-normal">{t('coreEditor.openvpn.field.clientToClientHint', { defaultValue: 'Off for most users: they only need the route out through the server.' })}</span>
+          </Label>
+          <Switch id={id('clientToClient')} checked={instance.clientToClient} disabled={disabled} onCheckedChange={checked => onChange({ clientToClient: checked })} />
+        </div>
+        <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+          <Label htmlFor={id('tcpNodelay')} className="font-normal">
+            {t('coreEditor.openvpn.field.tcpNodelay', { defaultValue: 'Send TCP packets at once (tcp-nodelay)' })}
+            <span className="text-muted-foreground block text-xs font-normal">{t('coreEditor.openvpn.field.tcpNodelayHint', { defaultValue: 'Lowers latency on tcp. No effect on udp.' })}</span>
+          </Label>
+          <Switch id={id('tcpNodelay')} checked={instance.tcpNodelay} disabled={disabled} onCheckedChange={checked => onChange({ tcpNodelay: checked })} />
+        </div>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <Label htmlFor={id('renegSec')}>{t('coreEditor.openvpn.field.renegSec', { defaultValue: 'Renegotiate keys after (s)' })}</Label>
+          <Input id={id('renegSec')} className="h-10" dir="ltr" type="number" inputMode="numeric" min={0} max={OPENVPN_MAX_RENEG_SEC} disabled={disabled} value={instance.renegSec} isError={invalid('renegSec')} onChange={e => numberField('renegSec', e.target.value)} />
+          <p className={cn('text-xs', invalid('renegSec') ? 'text-destructive' : 'text-muted-foreground')}>
+            {invalid('renegSec')
+              ? t('coreEditor.openvpn.issue.renegSec', { defaultValue: '0 for the default, or a whole number up to 86400.' })
+              : t('coreEditor.openvpn.field.renegSecHint', { defaultValue: '0 is the OpenVPN default (3600). Raise it for phones that drop on renegotiation.' })}
+          </p>
+        </div>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <Label htmlFor={id('verb')}>{t('coreEditor.openvpn.field.verb', { defaultValue: 'Log level (verb)' })}</Label>
+          <Input id={id('verb')} className="h-10" dir="ltr" type="number" inputMode="numeric" min={0} max={OPENVPN_MAX_VERB} disabled={disabled} value={instance.verb} isError={invalid('verb')} onChange={e => numberField('verb', e.target.value)} />
+          <p className={cn('text-xs', invalid('verb') ? 'text-destructive' : 'text-muted-foreground')}>
+            {invalid('verb')
+              ? t('coreEditor.openvpn.issue.verb', { defaultValue: '0 for the default, or a whole number up to 11.' })
+              : t('coreEditor.openvpn.field.verbHint', { defaultValue: 'The server log. 0 is 3; raise it only while hunting a problem.' })}
+          </p>
+        </div>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <Label htmlFor={id('sndbuf')}>{t('coreEditor.openvpn.field.sndbuf', { defaultValue: 'Send buffer (bytes)' })}</Label>
+          <Input id={id('sndbuf')} className="h-10" dir="ltr" type="number" inputMode="numeric" min={0} max={OPENVPN_MAX_SOCKET_BUFFER} disabled={disabled} value={instance.sndbuf} isError={invalid('sndbuf')} onChange={e => numberField('sndbuf', e.target.value)} />
+          <p className={cn('text-xs', invalid('sndbuf') ? 'text-destructive' : 'text-muted-foreground')}>
+            {invalid('sndbuf')
+              ? t('coreEditor.openvpn.issue.sndbuf', { defaultValue: '0, or a whole number from 65536 to 16777216.' })
+              : t('coreEditor.openvpn.field.socketBufferHint', { defaultValue: '0 leaves it to the system.' })}
+          </p>
+        </div>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <Label htmlFor={id('rcvbuf')}>{t('coreEditor.openvpn.field.rcvbuf', { defaultValue: 'Receive buffer (bytes)' })}</Label>
+          <Input id={id('rcvbuf')} className="h-10" dir="ltr" type="number" inputMode="numeric" min={0} max={OPENVPN_MAX_SOCKET_BUFFER} disabled={disabled} value={instance.rcvbuf} isError={invalid('rcvbuf')} onChange={e => numberField('rcvbuf', e.target.value)} />
+          <p className={cn('text-xs', invalid('rcvbuf') ? 'text-destructive' : 'text-muted-foreground')}>
+            {invalid('rcvbuf')
+              ? t('coreEditor.openvpn.issue.rcvbuf', { defaultValue: '0, or a whole number from 65536 to 16777216.' })
+              : t('coreEditor.openvpn.field.socketBufferHint', { defaultValue: '0 leaves it to the system.' })}
+          </p>
+        </div>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <Label htmlFor={id('tlsVersionMin')}>{t('coreEditor.openvpn.field.tlsVersionMin', { defaultValue: 'Lowest TLS version' })}</Label>
+          <Select value={instance.tlsVersionMin} disabled={disabled} onValueChange={value => onChange({ tlsVersionMin: value as OpenVpnInstanceDraft['tlsVersionMin'] })}>
+            <SelectTrigger id={id('tlsVersionMin')} className="h-10 w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">{t('coreEditor.openvpn.field.tlsVersionMinDefault', { defaultValue: 'OpenVPN default' })}</SelectItem>
+              {OPENVPN_ALLOWED_TLS_VERSIONS_MIN.map(version => (
+                <SelectItem key={version} value={version}>
+                  {version}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid min-w-0 content-start gap-1.5 sm:col-span-2">
+          <Label htmlFor={id('tlsGroups')}>{t('coreEditor.openvpn.field.tlsGroups', { defaultValue: 'TLS groups' })}</Label>
+          <Input id={id('tlsGroups')} className="h-10" dir="ltr" placeholder="X25519, secp384r1" disabled={disabled} value={instance.tlsGroups.join(', ')} isError={invalid('tlsGroups')} onChange={e => onChange({ tlsGroups: e.target.value.split(',').map(entry => entry.trim()).filter(entry => entry !== '') as OpenVpnInstanceDraft['tlsGroups'] })} />
+          <p className={cn('text-xs', invalid('tlsGroups') ? 'text-destructive' : 'text-muted-foreground')}>
+            {invalid('tlsGroups')
+              ? t('coreEditor.openvpn.issue.tlsGroups', { defaultValue: 'Comma-separated names from the list the server knows.' })
+              : t('coreEditor.openvpn.field.tlsGroupsHint', { defaultValue: "Comma-separated, in order of preference. Empty uses the system's own list." })}
+          </p>
         </div>
       </div>
     </div>

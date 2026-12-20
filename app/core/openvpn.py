@@ -32,6 +32,27 @@ MAX_TUN_MTU = 9000
 MIN_PREFIX_BITS = 24
 MAX_PREFIX_BITS = 30
 MAX_INSTANCES = 16
+# The server-side settings, with the bounds the node enforces (validateServerSettings in its config.go).
+ALLOWED_TLS_VERSIONS_MIN = frozenset(("1.2", "1.3"))
+# The modern groups OpenSSL knows under these names. An unknown one would fail the TLS handshake at run
+# time, which is why both sides refuse it here rather than at connect.
+ALLOWED_TLS_GROUPS = frozenset(
+    (
+        "X25519",
+        "X448",
+        "secp256r1",
+        "secp384r1",
+        "secp521r1",
+        "prime256v1",
+        "brainpoolP256r1",
+        "brainpoolP384r1",
+        "brainpoolP512r1",
+    )
+)
+MAX_RENEG_SEC = 86400
+MIN_SOCKET_BUFFER = 65536
+MAX_SOCKET_BUFFER = 1 << 24
+MAX_VERB = 11
 # The tag is the inbound's name panel-wide and the node's tun-device and log label.
 _TAG_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _KEEPALIVE_PATTERN = re.compile(r"^([0-9]+)\s+([0-9]+)$")
@@ -50,6 +71,26 @@ _INSTANCE_FIELDS = frozenset(
         "dns_servers",
         "redirect_gateway",
         "tun_mtu",
+        "client_to_client",
+        "tcp_nodelay",
+        "reneg_sec",
+        "sndbuf",
+        "rcvbuf",
+        "verb",
+        "tls_version_min",
+        "tls_groups",
+    )
+)
+_SERVER_SETTING_FIELDS = frozenset(
+    (
+        "client_to_client",
+        "tcp_nodelay",
+        "reneg_sec",
+        "sndbuf",
+        "rcvbuf",
+        "verb",
+        "tls_version_min",
+        "tls_groups",
     )
 )
 _CONFIG_FIELDS = frozenset(("instances", "pki"))
@@ -391,6 +432,7 @@ class OpenVPNConfig(dict):
         redirect_gateway = instance.get("redirect_gateway", False)
         if not isinstance(redirect_gateway, bool):
             raise TypeError(f"{field}.redirect_gateway must be true or false")
+        server_settings = self._validate_server_settings(field, instance)
 
         return {
             "tag": _validate_tag(f"{field}.tag", instance.get("tag")),
@@ -408,6 +450,53 @@ class OpenVPNConfig(dict):
             "tun_mtu": _integer(f"{field}.tun_mtu", instance.get("tun_mtu", 0), minimum=0, maximum=MAX_TUN_MTU)
             if instance.get("tun_mtu", 0) == 0
             else _integer(f"{field}.tun_mtu", instance.get("tun_mtu"), minimum=MIN_TUN_MTU, maximum=MAX_TUN_MTU),
+            **server_settings,
+        }
+
+    @staticmethod
+    def _validate_server_settings(field: str, instance: dict) -> dict:
+        """The server-side settings, each with the bounds the node enforces and the two lists whose values
+        must be known before they are written into server.conf."""
+        client_to_client = instance.get("client_to_client", False)
+        if not isinstance(client_to_client, bool):
+            raise TypeError(f"{field}.client_to_client must be true or false")
+        tcp_nodelay = instance.get("tcp_nodelay")
+        if tcp_nodelay is not None and not isinstance(tcp_nodelay, bool):
+            raise TypeError(f"{field}.tcp_nodelay must be true, false or null")
+        reneg_sec = _integer(f"{field}.reneg_sec", instance.get("reneg_sec", 0), minimum=0, maximum=MAX_RENEG_SEC)
+        buffers = {
+            name: _integer(f"{field}.{name}", instance.get(name, 0), minimum=0, maximum=MAX_SOCKET_BUFFER)
+            for name in ("sndbuf", "rcvbuf")
+        }
+        for name, value in buffers.items():
+            if value != 0 and value < MIN_SOCKET_BUFFER:
+                raise ValueError(
+                    f"{field}.{name} must be an integer between {MIN_SOCKET_BUFFER} and {MAX_SOCKET_BUFFER}, "
+                    f"or 0 to leave it to the system, got {value}"
+                )
+        verb = _integer(f"{field}.verb", instance.get("verb", 0), minimum=0, maximum=MAX_VERB)
+        tls_version_min = instance.get("tls_version_min")
+        if tls_version_min is not None:
+            tls_version_min = _choice(f"{field}.tls_version_min", tls_version_min, ALLOWED_TLS_VERSIONS_MIN, "")
+        tls_groups = instance.get("tls_groups")
+        if tls_groups is None:
+            tls_groups = []
+        if not isinstance(tls_groups, list) or not all(isinstance(group, str) for group in tls_groups):
+            raise TypeError(f"{field}.tls_groups must be a list of group names")
+        for group in tls_groups:
+            if group.strip() not in ALLOWED_TLS_GROUPS:
+                raise ValueError(
+                    f"{field}.tls_groups holds {group!r}; the known groups are {', '.join(sorted(ALLOWED_TLS_GROUPS))}"
+                )
+        return {
+            "client_to_client": client_to_client,
+            # None means "not set": the node writes tcp-nodelay unless the admin turned it off.
+            "tcp_nodelay": tcp_nodelay,
+            "reneg_sec": reneg_sec,
+            **buffers,
+            "verb": verb,
+            "tls_version_min": tls_version_min or "",
+            "tls_groups": [group.strip() for group in tls_groups],
         }
 
     def _validate_cross_instance(self):

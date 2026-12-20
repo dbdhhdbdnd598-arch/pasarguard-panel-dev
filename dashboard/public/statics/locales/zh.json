@@ -3988,7 +3988,22 @@
         "dnsServers": "DNS 服务器",
         "dnsServersHint": "下发给客户端。逗号分隔；留空则使用客户端自己的。",
         "redirectGateway": "全部流量经由 VPN",
-        "redirectGatewayHint": "开启后客户端所有流量经过此服务器。关闭时只能访问 VPN 网络。"
+        "redirectGatewayHint": "开启后客户端所有流量经过此服务器。关闭时只能访问 VPN 网络。",
+        "clientToClient": "允许客户端互访",
+        "clientToClientHint": "多数用户无需开启：只需经服务器出站。",
+        "tcpNodelay": "立即发送 TCP 包（tcp-nodelay）",
+        "tcpNodelayHint": "降低 tcp 延迟。对 udp 无效。",
+        "renegSec": "密钥重协商间隔（秒）",
+        "renegSecHint": "0 为 OpenVPN 默认（3600）。手机重协商时掉线可调大。",
+        "verb": "日志级别（verb）",
+        "verbHint": "服务器日志。0 即 3；仅排查问题时调高。",
+        "sndbuf": "发送缓冲区（字节）",
+        "rcvbuf": "接收缓冲区（字节）",
+        "socketBufferHint": "0 交给系统。",
+        "tlsVersionMin": "最低 TLS 版本",
+        "tlsVersionMinDefault": "OpenVPN 默认",
+        "tlsGroups": "TLS 组",
+        "tlsGroupsHint": "逗号分隔，按优先级。留空使用系统列表。"
       },
       "protocol": {
         "udp": "UDP（推荐）",
@@ -4003,7 +4018,12 @@
         "keepalive": "两个以秒为单位的整数，第二个不小于第一个。",
         "maxClients": "0 到 4294967295 的整数。",
         "dnsServers": "逗号分隔的 IP 地址，或留空。",
-        "tunMtu": "0 为默认值，或 576 到 9000 的整数。"
+        "tunMtu": "0 为默认值，或 576 到 9000 的整数。",
+        "renegSec": "0 为默认，或不超过 86400 的整数。",
+        "verb": "0 为默认，或不超过 11 的整数。",
+        "tlsGroups": "逗号分隔，取自服务器已知的列表。",
+        "sndbuf": "0，或 65536 到 16777216 之间的整数。",
+        "rcvbuf": "0，或 65536 到 16777216 之间的整数。"
       },
       "pki": {
         "titleNew": "创建核心时生成 PKI",
@@ -4026,7 +4046,11 @@
       },
       "switchKindTitle": "更改核心类型？",
       "switchKindDescription": "OpenVPN 配置将被丢弃。核心名称会保留。",
-      "switchKindConfirm": "丢弃并更改类型"
+      "switchKindConfirm": "丢弃并更改类型",
+      "serverSettings": {
+        "title": "服务器设置",
+        "hint": "写入服务器配置。填 0 或留空即保持 OpenVPN 默认值。"
+      }
     }
   },
   "settings.cores.title": "核心",

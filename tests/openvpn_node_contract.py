@@ -28,6 +28,22 @@ NODE_MIN_PREFIX_BITS = 24
 NODE_MAX_PREFIX_BITS = 30
 NODE_MAX_INSTANCES = 16
 NODE_TAG_PATTERN = r"^[A-Za-z0-9_.-]{1,64}$"
+# --- the server-side settings (node 2e7debc) ---
+NODE_ALLOWED_TLS_VERSIONS_MIN = ("1.2", "1.3")
+NODE_ALLOWED_TLS_GROUPS = (
+    "X25519",
+    "X448",
+    "secp256r1",
+    "secp384r1",
+    "secp521r1",
+    "prime256v1",
+    "brainpoolP256r1",
+    "brainpoolP384r1",
+    "brainpoolP512r1",
+)
+NODE_MAX_RENEG_SEC = 86400
+NODE_MIN_SOCKET_BUFFER = 65536
+NODE_MAX_SOCKET_BUFFER = 16777216  # 1 << 24 in the node's source
 
 
 def _read_node_source() -> str | None:
@@ -54,6 +70,17 @@ def _int_const(source: str, name: str) -> int:
     return int(match.group(1))
 
 
+def _int_expr(source: str, name: str) -> int:
+    """An int constant the node writes as a shift (``1 << 24``), evaluated."""
+    match = re.search(rf"^\s*{name}\s*=\s*(.+)$", source, re.MULTILINE)
+    if match is None:
+        raise AssertionError(f"{name} not found in {NODE_CONFIG_GO}")
+    expression = match.group(1).strip()
+    if not re.fullmatch(r"[0-9\s<]+", expression):
+        raise AssertionError(f"{name} = {expression!r} is not a plain int or shift")
+    return eval(expression.replace("<<", "<<"))
+
+
 def node_contract_from_source() -> dict:
     """The allow-lists and bounds exactly as the node's source declares them."""
     source = _read_node_source()
@@ -66,6 +93,12 @@ def node_contract_from_source() -> dict:
         "min_prefix_bits": _int_const(source, "minPrefixBits"),
         "max_prefix_bits": _int_const(source, "maxPrefixBits"),
         "max_instances": _int_const(source, "maxInstances"),
+        "tls_versions_min": _string_list(source, "allowedTLSVersionsMin"),
+        "tls_groups": _string_list(source, "allowedTLSGroups"),
+        "max_reneg_sec": _int_const(source, "maxRenegSec"),
+        "min_socket_buffer": _int_const(source, "minSocketBuffer"),
+        # the node writes this one as a shift; read the shifted amount and compute it
+        "max_socket_buffer": _int_expr(source, "maxSocketBuffer"),
     }
 
 
@@ -98,6 +131,14 @@ def node_accepts_config(config: dict) -> str:
             "dns_servers",
             "redirect_gateway",
             "tun_mtu",
+            "client_to_client",
+            "tcp_nodelay",
+            "reneg_sec",
+            "sndbuf",
+            "rcvbuf",
+            "verb",
+            "tls_version_min",
+            "tls_groups",
         }
         tags: set[str] = set()
         ports: set[int] = set()
@@ -159,6 +200,36 @@ def node_accepts_config(config: dict) -> str:
             redirect = inst.get("redirect_gateway", False)
             if not isinstance(redirect, bool):
                 return f"instances[{index}].redirect_gateway"
+            # the server-side settings (validateServerSettings in the node)
+            c2c = inst.get("client_to_client", False)
+            if not isinstance(c2c, bool):
+                return f"instances[{index}].client_to_client"
+            nodelay = inst.get("tcp_nodelay")
+            if nodelay is not None and not isinstance(nodelay, bool):
+                return f"instances[{index}].tcp_nodelay"
+            reneg = inst.get("reneg_sec", 0)
+            if isinstance(reneg, bool) or not isinstance(reneg, int) or not 0 <= reneg <= NODE_MAX_RENEG_SEC:
+                return f"instances[{index}].reneg_sec"
+            for name in ("sndbuf", "rcvbuf"):
+                value = inst.get(name, 0)
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or (value != 0 and not NODE_MIN_SOCKET_BUFFER <= value <= NODE_MAX_SOCKET_BUFFER)
+                ):
+                    return f"instances[{index}].{name}"
+            verb = inst.get("verb", 0)
+            if isinstance(verb, bool) or not isinstance(verb, int) or not 0 <= verb <= 11:
+                return f"instances[{index}].verb"
+            tls_min = (inst.get("tls_version_min") or "").strip()
+            if tls_min and tls_min not in NODE_ALLOWED_TLS_VERSIONS_MIN:
+                return f"instances[{index}].tls_version_min"
+            groups = inst.get("tls_groups") or []
+            if not isinstance(groups, list):
+                return f"instances[{index}].tls_groups"
+            for group in groups:
+                if not isinstance(group, str) or group.strip() not in NODE_ALLOWED_TLS_GROUPS:
+                    return f"instances[{index}].tls_groups"
         for i, a in enumerate(networks):
             for b in networks[i + 1 :]:
                 if a.overlaps(b):

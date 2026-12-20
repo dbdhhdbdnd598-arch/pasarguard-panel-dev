@@ -4061,7 +4061,22 @@
         "dnsServers": "DNS servers",
         "dnsServersHint": "Pushed to clients. Comma-separated; empty uses the client's own.",
         "redirectGateway": "Route all traffic through the VPN",
-        "redirectGatewayHint": "Clients send all their traffic through this server. Off lets them reach only the VPN network."
+        "redirectGatewayHint": "Clients send all their traffic through this server. Off lets them reach only the VPN network.",
+        "clientToClient": "Let clients reach each other",
+        "clientToClientHint": "Off for most users: they only need the route out through the server.",
+        "tcpNodelay": "Send TCP packets at once (tcp-nodelay)",
+        "tcpNodelayHint": "Lowers latency on tcp. No effect on udp.",
+        "renegSec": "Renegotiate keys after (s)",
+        "renegSecHint": "0 is the OpenVPN default (3600). Raise it for phones that drop on renegotiation.",
+        "verb": "Log level (verb)",
+        "verbHint": "The server log. 0 is 3; raise it only while hunting a problem.",
+        "sndbuf": "Send buffer (bytes)",
+        "rcvbuf": "Receive buffer (bytes)",
+        "socketBufferHint": "0 leaves it to the system.",
+        "tlsVersionMin": "Lowest TLS version",
+        "tlsVersionMinDefault": "OpenVPN default",
+        "tlsGroups": "TLS groups",
+        "tlsGroupsHint": "Comma-separated, in order of preference. Empty uses the system's own list."
       },
       "protocol": {
         "udp": "UDP (recommended)",
@@ -4076,7 +4091,12 @@
         "keepalive": "Two whole numbers in seconds, the second at least the first.",
         "maxClients": "A whole number from 0 to 4294967295.",
         "dnsServers": "Comma-separated IP addresses, or leave empty.",
-        "tunMtu": "0 for the default, or a whole number from 576 to 9000."
+        "tunMtu": "0 for the default, or a whole number from 576 to 9000.",
+        "renegSec": "0 for the default, or a whole number up to 86400.",
+        "verb": "0 for the default, or a whole number up to 11.",
+        "tlsGroups": "Comma-separated names from the list the server knows.",
+        "sndbuf": "0, or a whole number from 65536 to 16777216.",
+        "rcvbuf": "0, or a whole number from 65536 to 16777216."
       },
       "pki": {
         "titleNew": "PKI is generated when the core is created",
@@ -4099,7 +4119,11 @@
       },
       "switchKindTitle": "Change core type?",
       "switchKindDescription": "Your OpenVPN configuration will be discarded. The core name will be kept.",
-      "switchKindConfirm": "Discard and change type"
+      "switchKindConfirm": "Discard and change type",
+      "serverSettings": {
+        "title": "Server settings",
+        "hint": "Written into the server configuration. Leave a field at 0 or empty to keep the OpenVPN default."
+      }
     }
   },
   "settings.cores.title": "Cores",
