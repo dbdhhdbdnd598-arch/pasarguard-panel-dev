@@ -4269,12 +4269,6 @@
     "activeNextPlanSubmit": "Activate Next Plan",
     "downloadStarted": "Download started",
     "copyOpenVpnLink": "Copy OpenVPN link",
-    "openVpnDownloadCore": "Download {{core}} (.ovpn)",
-    "openVpnCopyCore": "Copy link: {{core}}",
-    "openVpnQrCore": "QR code: {{core}}",
-    "openVpnDownloadAll": "Download all (.zip)",
-    "openVpnCopyAll": "Copy link: all cores (.zip)",
-    "openVpnQrAll": "QR code: all cores (.zip)",
     "openVpnLinkCopied": "OpenVPN link copied to clipboard"
   },
   "setOwnerModal": {

@@ -4210,12 +4210,6 @@
     "activeNextPlanSubmit": "激活下一个计划",
     "downloadStarted": "开始下载",
     "copyOpenVpnLink": "复制 OpenVPN 链接",
-    "openVpnDownloadCore": "下载 {{core}} (.ovpn)",
-    "openVpnCopyCore": "复制链接：{{core}}",
-    "openVpnQrCore": "二维码：{{core}}",
-    "openVpnDownloadAll": "下载全部 (.zip)",
-    "openVpnCopyAll": "复制链接：全部服务器 (.zip)",
-    "openVpnQrAll": "二维码：全部服务器 (.zip)",
     "openVpnLinkCopied": "OpenVPN 链接已复制到剪贴板"
   },
   "setOwnerModal": {
