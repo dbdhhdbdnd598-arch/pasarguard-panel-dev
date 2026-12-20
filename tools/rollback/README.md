@@ -109,8 +109,8 @@ installing anything on the host:
 
 ```bash
 docker run --rm --network host \
-  -v "$PWD:/tool:ro" -v "$PWD/pydeps:/deps:ro" -v "$PWD/pre-upgrade.sql.gz:/backup.sql.gz:ro" \
-  -e PYTHONPATH=/deps --entrypoint sh <previous panel image> -c \
+  -v "$PWD/tools/rollback:/tool:ro" -v "$PWD/pre-upgrade.sql.gz:/backup.sql.gz:ro" \
+  --entrypoint sh <previous panel image> -c \
   'zcat /backup.sql.gz > /tmp/pre.sql && cd /tool && python rollback_schema.py --url "..." --backup /tmp/pre.sql'
 ```
 

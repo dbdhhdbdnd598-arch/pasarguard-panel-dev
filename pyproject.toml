@@ -23,6 +23,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "python-dateutil>=4.0.0",
     "python-multipart>=0.0.34",
+    "pymysql>=1.2.4",
     "qrcode>=8.1",
     "rich>=15.0.0",
     "uvicorn==0.57.0",
@@ -85,7 +86,6 @@ members = ["packages/node-bridge"]
 dev = [
     "httpx>=0.29.0",
     "psycopg[binary]>=3.3.10",
-    "pymysql>=1.2.4",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-watch>=4.2.0",
