@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import async_object_session
 
 from app.db import GetDB
 from app.db.models import Admin, AdminRole, AdminStatus, User
-from app.models.proxy import settings_with_credentials
 from app.models.user import UserNotificationResponse
 from app.nats.node_rpc import encode_node_command, node_nats_client
 from app.nats.proto_utils import serialize_proto_message, serialize_proto_messages
@@ -272,7 +271,7 @@ async def sync_user(db_user: User) -> None:
 
 
 def _removal_payload(user: UserNotificationResponse) -> ProtoUser:
-    return _serialize_user_for_node(user.id, settings_with_credentials(user.proxy_settings))
+    return _serialize_user_for_node(user.id, user.proxy_settings.dict())
 
 
 async def remove_user(user: UserNotificationResponse) -> None:

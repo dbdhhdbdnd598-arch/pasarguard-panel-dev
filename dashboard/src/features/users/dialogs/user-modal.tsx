@@ -2355,7 +2355,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                             <>
                               <p className="text-muted-foreground mb-2 text-xs">
                                 {t('userDialog.proxySettings.openvpnHint', {
-                                  defaultValue: 'The username is assigned by the panel. Leave the password empty to keep the current one, or generate a new one; users receive both only inside their .ovpn file.',
+                                  defaultValue: 'The current password is shown. Leave it empty to keep it, or generate a new one; a user receives their credentials inside their .ovpn file.',
                                 })}
                               </p>
                               <FormField

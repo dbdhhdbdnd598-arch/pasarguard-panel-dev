@@ -60,9 +60,10 @@ def _get_user(access_token: str, user_id: int) -> dict:
     return response.json()
 
 
-def _assert_password_is_nowhere(response_text: str, password: str) -> None:
-    assert password not in response_text
-    assert '"openvpn"' in response_text  # the settings are there, only the password is not
+def _assert_password_is_shown(response_text: str, password: str) -> None:
+    """An admin's user response carries the OpenVPN password as stored, the way it carries the MTProto secret."""
+    assert '"openvpn"' in response_text
+    assert password in response_text
 
 
 @pytest.fixture
@@ -160,7 +161,7 @@ def test_an_injected_directive_is_refused_and_nothing_is_stored(access_token):
     assert "cipher" in response.text
 
 
-def test_a_user_in_an_openvpn_group_gets_credentials_that_no_response_shows(access_token, openvpn_group):
+def test_a_user_in_an_openvpn_group_gets_credentials_that_every_admin_response_shows(access_token, openvpn_group):
     user = create_user(access_token, group_ids=[openvpn_group["id"]])
     try:
         stored = _stored_settings(user["id"])
@@ -168,12 +169,16 @@ def test_a_user_in_an_openvpn_group_gets_credentials_that_no_response_shows(acce
         password = stored["password"]
         assert isinstance(password, str) and len(password) >= 24
 
-        _assert_password_is_nowhere(json.dumps(user), password)
-        _assert_password_is_nowhere(json.dumps(_get_user(access_token, user["id"])), password)
+        # The create response, the by-id read, the by-username read and the listing all carry it.
+        assert user["proxy_settings"]["openvpn"]["password"] == password
+        assert _get_user(access_token, user["id"])["proxy_settings"]["openvpn"]["password"] == password
+        by_name = client.get(f"/api/user/by-username/{user['username']}", headers=auth_headers(access_token))
+        assert by_name.status_code == status.HTTP_200_OK, by_name.text
+        assert by_name.json()["proxy_settings"]["openvpn"]["password"] == password
         listing = client.get("/api/users", headers=auth_headers(access_token))
         assert listing.status_code == status.HTTP_200_OK, listing.text
-        assert any(item["id"] == user["id"] for item in listing.json()["users"])
-        assert password not in listing.text
+        shown = next(item for item in listing.json()["users"] if item["id"] == user["id"])
+        assert shown["proxy_settings"]["openvpn"]["password"] == password
     finally:
         delete_user(access_token, user["username"])
 
@@ -195,7 +200,7 @@ def test_a_user_outside_every_openvpn_group_gets_no_credentials(access_token, op
         delete_user(access_token, user["username"])
 
 
-def test_the_response_still_shows_the_username_and_the_limit_but_not_the_password(access_token, openvpn_group):
+def test_the_response_shows_the_username_the_limit_and_the_password(access_token, openvpn_group):
     user = create_user(
         access_token,
         group_ids=[openvpn_group["id"]],
@@ -205,7 +210,7 @@ def test_the_response_still_shows_the_username_and_the_limit_but_not_the_passwor
         shown = _get_user(access_token, user["id"])["proxy_settings"]["openvpn"]
         assert shown["username"] == f"pg-{user['id']}"
         assert shown["max_concurrent_connections"] == 3
-        assert "password" not in shown
+        assert shown["password"] == _stored_settings(user["id"])["password"]
     finally:
         delete_user(access_token, user["username"])
 
@@ -246,7 +251,7 @@ def test_an_invalid_limit_is_refused(access_token, openvpn_group):
         delete_user(access_token, user["username"])
 
 
-def test_a_password_sent_by_an_admin_is_accepted_and_stored_but_not_echoed(access_token, openvpn_group):
+def test_a_password_sent_by_an_admin_is_stored_and_echoed(access_token, openvpn_group):
     user = create_user(
         access_token,
         group_ids=[openvpn_group["id"]],
@@ -254,7 +259,16 @@ def test_a_password_sent_by_an_admin_is_accepted_and_stored_but_not_echoed(acces
     )
     try:
         assert _stored_settings(user["id"])["password"] == "chosen-by-admin-1"
-        assert "chosen-by-admin-1" not in json.dumps(user)
+        assert user["proxy_settings"]["openvpn"]["password"] == "chosen-by-admin-1"
+        # A modify answers with it too.
+        response = client.put(
+            f"/api/user/by-id/{user['id']}",
+            headers=auth_headers(access_token),
+            json={"proxy_settings": {"openvpn": {"password": "chosen-by-admin-2"}}},
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert response.json()["proxy_settings"]["openvpn"]["password"] == "chosen-by-admin-2"
+        assert _stored_settings(user["id"])["password"] == "chosen-by-admin-2"
     finally:
         delete_user(access_token, user["username"])
 
@@ -275,7 +289,8 @@ def test_revoke_rotates_the_password_and_keeps_the_limit(access_token, openvpn_g
         assert after["password"] != before["password"]
         assert len(after["password"]) >= 24
         assert after["max_concurrent_connections"] == 2
-        assert before["password"] not in response.text and after["password"] not in response.text
+        # The response is a user response: it carries the rotated password for the admin, like any other.
+        assert response.json()["proxy_settings"]["openvpn"]["password"] == after["password"]
     finally:
         delete_user(access_token, user["username"])
 
@@ -359,7 +374,11 @@ def test_an_xray_user_is_untouched_by_openvpn(access_token, openvpn_group):
     user = create_user(access_token)
     try:
         response = _get_user(access_token, user["id"])
-        assert response["proxy_settings"]["openvpn"] == {"username": None, "max_concurrent_connections": 0}
+        assert response["proxy_settings"]["openvpn"] == {
+            "username": None,
+            "password": None,
+            "max_concurrent_connections": 0,
+        }
     finally:
         delete_user(access_token, user["username"])
 
@@ -395,7 +414,7 @@ def test_a_user_created_from_a_template_gets_credentials_with_its_own_username(a
         user = response.json()
         stored = _stored_settings(user["id"])
         assert stored["username"] == f"pg-{user['id']}"
-        assert stored["password"] not in response.text
+        assert user["proxy_settings"]["openvpn"]["password"] == stored["password"]
     finally:
         delete_user(access_token, username)
         _delete_template(access_token, template["id"])
@@ -572,6 +591,20 @@ def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, e
             auth_file = archive.read("openvpn-udp.auth.txt")
         assert auth_file == f"pg-{user['id']}\n{third}\n".encode()
 
+        # Read the user the ways the dashboard does: these responses now carry the password, and a log
+        # line of a response body would be a leak like any other.
+        for secret in (first, second, third):
+            del secret
+        shown = _get_user(access_token, user["id"])
+        assert shown["proxy_settings"]["openvpn"]["password"] == third
+        assert (
+            client.get(f"/api/user/by-username/{user['username']}", headers=headers).json()["proxy_settings"][
+                "openvpn"
+            ]["password"]
+            == third
+        )
+        assert third in client.get("/api/users", headers=headers).text
+
         # Read and rotate the PKI, the path the sealed key takes.
         sealed = _stored_server_key(core["id"])
         assert sealed.startswith("sealed:")
@@ -604,3 +637,71 @@ def _stored_server_key(core_id: int) -> str:
             return row.config["pki"]["server_key"]
 
     return asyncio.run(_read())
+
+
+# --- an admin sees the password; nothing else does ---
+
+
+def test_an_admin_without_users_read_gets_403_and_no_password(access_token, openvpn_group):
+    """The password is on the user responses, so the permission that guards them guards it."""
+    from tests.api.helpers import create_admin, delete_admin
+    from tests.api.test_permission_leaks import _create_role, _delete_role, _login
+
+    role = _create_role(access_token, {"users": {"create": True, "read": False}})
+    admin = create_admin(access_token, role_id=role["id"])
+    user = create_user(access_token, group_ids=[openvpn_group["id"]])
+    try:
+        password = _stored_settings(user["id"])["password"]
+        limited = auth_headers(_login(admin["username"], admin["password"]))
+        for path in (f"/api/user/by-id/{user['id']}", f"/api/user/by-username/{user['username']}", "/api/users"):
+            response = client.get(path, headers=limited)
+            assert response.status_code == status.HTTP_403_FORBIDDEN, (path, response.text)
+            assert password not in response.text
+    finally:
+        delete_user(access_token, user["username"])
+        delete_admin(access_token, admin["username"])
+        _delete_role(access_token, role["id"])
+
+
+def test_the_subscription_and_the_ovpn_carry_the_users_own_password_and_nobody_elses(access_token, openvpn_group):
+    """One user's subscription page and profile carry that user's OpenVPN password; the page of another
+    user, and every share-link format, carry no OpenVPN password at all."""
+    host = client.post(
+        "/api/host",
+        headers=auth_headers(access_token),
+        json={
+            "remark": unique_name("ovpn_own_host"),
+            "address": ["vpn.example.net"],
+            "port": 1194,
+            "inbound_tag": TAG,
+            "priority": 1,
+        },
+    )
+    assert host.status_code == status.HTTP_201_CREATED, host.text
+    user = create_user(access_token, group_ids=[openvpn_group["id"]])
+    other = create_user(access_token, group_ids=[openvpn_group["id"]])
+    try:
+        stored = _stored_settings(user["id"])
+        other_stored = _stored_settings(other["id"])
+
+        profile = client.get(f"{user['subscription_url']}/openvpn")
+        assert profile.status_code == status.HTTP_200_OK, profile.text[:200]
+        assert re.search(
+            rf"^<auth-user-pass>\n{re.escape(stored['username'])}\n{re.escape(stored['password'])}\n</auth-user-pass>$",
+            profile.text,
+            re.MULTILINE,
+        )
+        assert other_stored["password"] not in profile.text
+
+        page = client.get(user["subscription_url"], headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0"})
+        assert page.status_code == status.HTTP_200_OK
+        assert stored["password"] not in page.text and other_stored["password"] not in page.text
+
+        for fmt in ("links", "links_base64", "clash", "clash_meta", "sing_box", "xray"):
+            response = client.get(f"{user['subscription_url']}/{fmt}")
+            assert response.status_code == status.HTTP_200_OK, (fmt, response.text[:200])
+            assert stored["password"] not in response.text and other_stored["password"] not in response.text
+    finally:
+        delete_user(access_token, user["username"])
+        delete_user(access_token, other["username"])
+        client.delete(f"/api/host/{host.json()['id']}", headers=auth_headers(access_token))

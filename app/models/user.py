@@ -6,7 +6,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import DataLimitResetStrategy, UserStatus
 from app.models.admin import AdminBase, AdminContactInfo
-from app.models.proxy import ProxyTable, ProxyTableResponse, ShadowsocksMethods
+from app.models.proxy import ProxyTable, ShadowsocksMethods
 from app.models.stats import Period, PeriodStartStat, StatList
 from app.utils.helpers import fix_datetime_timezone
 
@@ -133,8 +133,8 @@ class UserStatusToggle(BaseModel):
 
 
 class UserNotificationResponse(User):
-    # Responses never carry the OpenVPN password: it reaches a user only through their own .ovpn.
-    proxy_settings: ProxyTableResponse = Field(default_factory=ProxyTableResponse)
+    # An admin's view of the user: the proxy settings with every credential, the OpenVPN password included.
+    proxy_settings: ProxyTable = Field(default_factory=ProxyTable)
     id: int
     username: str
     status: UserStatus
@@ -161,7 +161,7 @@ class UserResponse(UserNotificationResponse):
 
 class SubscriptionUserResponse(UserResponse):
     # A shareable subscription token must not expose connection credentials in metadata.
-    proxy_settings: ProxyTableResponse = Field(default_factory=ProxyTableResponse, exclude=True)
+    proxy_settings: ProxyTable = Field(default_factory=ProxyTable, exclude=True)
     admin: AdminContactInfo | None = Field(default=None, exclude=True)
     note: str | None = Field(None, exclude=True)
     auto_delete_in_days: int | None = Field(None, exclude=True)

@@ -2250,7 +2250,7 @@
     "createError": "Failed to create user «{{name}}»",
     "selectStatus": "Select status",
     "selectedTemplates": "{{count}} Template(s) selected",
-    "proxySettings.openvpnHint": "The username is assigned by the panel. Leave the password empty to keep the current one, or generate a new one; users receive both only inside their .ovpn file.",
+    "proxySettings.openvpnHint": "The current password is shown. Leave it empty to keep it, or generate a new one; a user receives their credentials inside their .ovpn file.",
     "proxySettings.openvpnPassword": "OpenVPN password",
     "proxySettings.openvpnPasswordPlaceholder": "Empty keeps the current password",
     "proxySettings.openvpnPasswordPlaceholderNew": "Empty generates one on save",

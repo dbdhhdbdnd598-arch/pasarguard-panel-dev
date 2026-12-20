@@ -6,7 +6,7 @@ import SetOwnerModal from '@/features/users/dialogs/set-owner-modal'
 import ApplyTemplateModal from '@/features/templates/dialogs/apply-template-modal'
 import { DataTable } from '@/features/users/components/data-table'
 import { Filters } from '@/features/users/components/filters'
-import { type UseEditFormValues } from '@/features/users/forms/user-form'
+import { type UseEditFormValues, openVpnSettingsToForm } from '@/features/users/forms/user-form'
 import useDirDetection from '@/hooks/use-dir-detection'
 import {
   bulkDeleteUsers,
@@ -421,7 +421,10 @@ const UsersTable = memo(() => {
         group_ids: selectedUser.group_ids || [],
         on_hold_expire_duration: selectedUser.on_hold_expire_duration || undefined,
         on_hold_timeout: normalizeDatePickerValueForEditForm(selectedUser.on_hold_timeout),
-        proxy_settings: selectedUser.proxy_settings || undefined,
+        proxy_settings: {
+          ...selectedUser.proxy_settings,
+          openvpn: openVpnSettingsToForm(selectedUser.proxy_settings?.openvpn),
+        },
         next_plan: selectedUser.next_plan
           ? {
               user_template_id: selectedUser.next_plan.user_template_id ? Number(selectedUser.next_plan.user_template_id) : undefined,

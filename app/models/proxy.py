@@ -230,46 +230,11 @@ class ProxyTable(BaseModel):
         return super().model_dump(**kwargs)
 
 
-class OpenVPNSettingsResponse(OpenVPNSettings):
-    """A user's OpenVPN settings on a response: the password is kept in memory but never serialised."""
+def settings_digest(proxy_settings) -> str:
+    """A digest of the proxy settings for a cache key, which must change whenever a credential changes.
 
-    password: str | None = Field(default=None, exclude=True)
-
-
-class ProxyTableResponse(ProxyTable):
-    """``ProxyTable`` as returned by the API. It differs in one way: the OpenVPN password is left out of
-    every dump, so it reaches a user only through their own .ovpn. Code that must send a user's
-    credentials to a node reads them with ``settings_with_credentials`` instead of the public dump.
+    Uses only what every settings object provides (``model_dump_json``). The dump holds every protocol's
+    credential in clear, so only its SHA-256 leaves this function and no plaintext credential is ever part
+    of a cache key.
     """
-
-    openvpn: OpenVPNSettingsResponse = Field(default_factory=OpenVPNSettingsResponse)
-
-
-def settings_json_with_credentials(proxy_settings) -> str:
-    """A digest standing in for ``model_dump_json()`` of the proxy settings, with the OpenVPN password.
-
-    For cache keys, which must change whenever a credential changes. Uses only what every settings object
-    provides (``model_dump_json``); the password is folded in because a response model leaves it out of
-    that dump. The dump holds every protocol's credential in clear, so only its SHA-256 leaves this
-    function and no plaintext credential is ever part of a cache key.
-    """
-    password = getattr(getattr(proxy_settings, "openvpn", None), "password", None)
-    # NUL separates the two parts: it is in neither JSON text nor a password, so no two pairs of values
-    # can be read as the same material.
-    material = proxy_settings.model_dump_json() + "\x00" + (password or "")
-    return hashlib.sha256(material.encode()).hexdigest()
-
-
-def settings_with_credentials(proxy_settings) -> dict:
-    """The proxy settings as a plain dict, with the OpenVPN password when the object carries one.
-
-    Everything that builds a node payload or a subscription from a user reads its credentials through
-    this: a response model keeps the OpenVPN password out of its dump, and the credentials are needed
-    to end a removed user's sessions and to render a user's own .ovpn. An object without the attribute
-    (a stand-in, or a user with no OpenVPN access) is dumped as it is.
-    """
-    settings = proxy_settings.dict()
-    password = getattr(getattr(proxy_settings, "openvpn", None), "password", None)
-    if password is not None:
-        settings["openvpn"] = {**(settings.get("openvpn") or {}), "password": password}
-    return settings
+    return hashlib.sha256(proxy_settings.model_dump_json().encode()).hexdigest()

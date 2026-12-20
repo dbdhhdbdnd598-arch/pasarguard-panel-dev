@@ -69,6 +69,16 @@ export const openVpnSettingsSchema = z.object({
     .max(MTPROTO_LIMIT_MAX, 'userDialog.proxySettings.openvpnLimitInvalid')
     .optional(),
 })
+/** The OpenVPN settings of a user as the dialog's form takes them: the stored password (the API returns it) and the
+ * limit, never the username. A user without a password gets an empty field, so "leave it empty" keeps its meaning. */
+export const openVpnSettingsToForm = (settings: { username?: string | null; password?: string | null; max_concurrent_connections?: number } | null | undefined) => {
+  if (!settings) return undefined
+  return {
+    password: settings.password ?? undefined,
+    max_concurrent_connections: settings.max_concurrent_connections ?? 0,
+  }
+}
+
 export const proxyTableInputSchema = z.object({
   vmess: vMessSettingsSchema.optional(),
   vless: vlessSettingsSchema.optional(),

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { openVpnSettingsSchema, proxyTableInputSchema } from '@/features/users/forms/user-form'
+import { openVpnSettingsSchema, openVpnSettingsToForm, proxyTableInputSchema } from '@/features/users/forms/user-form'
 import { buildOpenVpnDownloadFileName, buildOpenVpnProfileUrl, buildOpenVpnSplitUrl, canDownloadOpenVpnConfig } from '@/utils/subscription-config'
 
 test('the OpenVPN settings accept a password and a limit, and leave both out', () => {
@@ -89,4 +89,28 @@ test('an issued username is what makes the download available, however long or s
   assert.equal(canDownloadOpenVpnConfig({ proxy_settings: { openvpn: { username: '' } } }), false)
   assert.equal(canDownloadOpenVpnConfig({ proxy_settings: { openvpn: { username: 7 } } }), false)
   assert.equal(canDownloadOpenVpnConfig(null), false)
+})
+
+// The admin's user response carries the stored password, so the dialog shows it in edit mode the way it shows the
+// MTProto secret: the field is filled, and an untouched field saves the same password back.
+test('the edit form is filled with the OpenVPN password the API returns', () => {
+  assert.deepEqual(openVpnSettingsToForm({ username: 'ali', password: 'stored-pass', max_concurrent_connections: 2 }), {
+    password: 'stored-pass',
+    max_concurrent_connections: 2,
+  })
+})
+
+test('a user without a password gets an empty field, not the string "null"', () => {
+  // The panel answers null for a user who has no OpenVPN password; the field must read as empty so that "leave
+  // empty" keeps its meaning (keep the current one, or generate one for a new user).
+  assert.deepEqual(openVpnSettingsToForm({ username: null, password: null, max_concurrent_connections: 0 }), {
+    password: undefined,
+    max_concurrent_connections: 0,
+  })
+  assert.deepEqual(openVpnSettingsToForm(undefined), undefined)
+})
+
+test('the username is not carried into the form: the panel names the user', () => {
+  const form = openVpnSettingsToForm({ username: 'ali', password: 'stored-pass', max_concurrent_connections: 0 })
+  assert.equal('username' in (form ?? {}), false)
 })

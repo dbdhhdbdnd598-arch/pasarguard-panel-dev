@@ -2,7 +2,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { useClipboard } from '@/hooks/use-clipboard'
 import useDirDetection from '@/hooks/use-dir-detection'
-import { type UseEditFormValues } from '@/features/users/forms/user-form'
+import { type UseEditFormValues, openVpnSettingsToForm } from '@/features/users/forms/user-form'
 import { useActiveNextPlanById, useGetCurrentAdmin, useRemoveUserById, useResetUserDataUsageById, useRevokeUserSubscriptionById, UserResponse } from '@/service/api'
 import { useQueryClient } from '@tanstack/react-query'
 import { Cat, Check, Copy, EllipsisVertical, Fingerprint, GlobeLock, Hash, Link, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
@@ -186,7 +186,10 @@ const buildUserEditFormValues = (user: UserResponse): UseEditFormValues => ({
   group_ids: user.group_ids || [],
   on_hold_expire_duration: user.on_hold_expire_duration || undefined,
   on_hold_timeout: normalizeDatePickerValueForEditForm(user.on_hold_timeout),
-  proxy_settings: user.proxy_settings || undefined,
+  proxy_settings: {
+    ...user.proxy_settings,
+    openvpn: openVpnSettingsToForm(user.proxy_settings?.openvpn),
+  },
   next_plan: user.next_plan
     ? {
         user_template_id: user.next_plan.user_template_id ? Number(user.next_plan.user_template_id) : undefined,

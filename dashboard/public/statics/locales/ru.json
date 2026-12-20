@@ -4017,7 +4017,7 @@
     "createError": "Не удалось создать пользователя «{{name}}»",
     "selectStatus": "Выберите статус",
     "selectedTemplates": "Выбрано шаблонов: {{count}}",
-    "proxySettings.openvpnHint": "Имя пользователя назначает панель. Оставьте пароль пустым, чтобы сохранить текущий, или создайте новый; пользователь получает оба только внутри своего файла .ovpn.",
+    "proxySettings.openvpnHint": "Показан текущий пароль. Оставьте поле пустым, чтобы сохранить его, или создайте новый; пользователь получает свои данные для входа внутри файла .ovpn.",
     "proxySettings.openvpnPassword": "Пароль OpenVPN",
     "proxySettings.openvpnPasswordPlaceholder": "Пусто: сохранить текущий пароль",
     "proxySettings.openvpnPasswordPlaceholderNew": "Пусто: создать при сохранении",

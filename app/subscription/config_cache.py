@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.core.host_preferences import preferences_cache_key
-from app.models.proxy import settings_json_with_credentials
+from app.models.proxy import settings_digest
 
 SUB_CONFIG_CACHE_TTL_S = 15
 SUB_CONFIG_CACHE_MAX = 4096
@@ -40,10 +40,10 @@ def make_sub_config_key(
     # Every protocol builder reads per-user proxy settings. In particular, a
     # cached links subscription otherwise keeps old Shadowsocks credentials
     # after the user is updated (WireGuard was the only format keyed on these).
-    # Keyed on every credential, the OpenVPN password included: a response model leaves it out of its
-    # public dump, and the .ovpn is built from it, so the public dump would keep serving a rotated one.
+    # Keyed on every credential, the OpenVPN password included: the .ovpn is built from it, and a key
+    # without it would keep serving a rotated password's profile.
     if proxy_settings is not None and hasattr(proxy_settings, "model_dump_json"):
-        proxy_key = settings_json_with_credentials(proxy_settings)
+        proxy_key = settings_digest(proxy_settings)
     else:
         proxy_key = ""
     return (

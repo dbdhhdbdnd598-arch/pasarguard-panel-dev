@@ -2208,18 +2208,6 @@ export interface OpenVPNSettings {
   max_concurrent_connections?: number;
 }
 
-/**
- * A user's OpenVPN settings on a response: the password is kept in memory but never serialised.
- */
-export interface OpenVPNSettingsResponse {
-  username?: string | null;
-  /**
-     * @minimum 0
-     * @maximum 4294967295
-     */
-  max_concurrent_connections?: number;
-}
-
 export interface OwnerCreateRequest {
   key: string;
   password: string;
@@ -2294,23 +2282,6 @@ export interface ProxyTable {
   masque?: MasqueSettings;
   mtproto?: MtprotoSettings;
   openvpn?: OpenVPNSettings;
-}
-
-/**
- * ``ProxyTable`` as returned by the API. It differs in one way: the OpenVPN password is left out of
- * every dump, so it reaches a user only through their own .ovpn. Code that must send a user's
- * credentials to a node reads them with ``settings_with_credentials`` instead of the public dump.
- */
-export interface ProxyTableResponse {
-  vmess?: VMessSettings;
-  vless?: VlessSettings;
-  trojan?: TrojanSettings;
-  shadowsocks?: ShadowsocksSettings;
-  wireguard?: WireGuardSettings;
-  hysteria?: HysteriaSettings;
-  masque?: MasqueSettings;
-  mtproto?: MtprotoSettings;
-  openvpn?: OpenVPNSettingsResponse;
 }
 
 export interface RealityScanRequest {
@@ -2714,7 +2685,7 @@ export interface UserIPListAll {
 }
 
 export interface UserListItem {
-  proxy_settings?: ProxyTableResponse;
+  proxy_settings?: ProxyTable;
   expire?: string | number | null;
   /** data_limit can be 0 or greater */
   data_limit?: number | null;
@@ -2758,7 +2729,7 @@ export interface UserModify {
 }
 
 export interface UserResponse {
-  proxy_settings?: ProxyTableResponse;
+  proxy_settings?: ProxyTable;
   expire?: string | number | null;
   /** data_limit can be 0 or greater */
   data_limit?: number | null;

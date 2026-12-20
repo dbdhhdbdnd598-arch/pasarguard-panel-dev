@@ -10,7 +10,6 @@ from app.core.host_preferences import has_custom_order, personalize_hosts
 from app.core.hosts import host_manager
 from app.db.crud.wireguard import pick_peer_ip_for_inbound
 from app.db.models import UserStatus
-from app.models.proxy import settings_with_credentials
 from app.models.status_emojis import STATUS_EMOJIS
 from app.models.subscription import SubscriptionInboundData
 from app.models.user import UsersResponseWithInbounds
@@ -488,7 +487,7 @@ async def process_inbounds_and_tags(
     external_links: list[str] | None = None,
 ) -> str | bytes:
     # With every credential: this dict only feeds the format builders and is never sent as it is.
-    proxy_settings = settings_with_credentials(user.proxy_settings)
+    proxy_settings = user.proxy_settings.dict()
     proxy_settings["_user_id"] = user.id
     hosts = await filter_hosts(list((await host_manager.get_hosts()).values()), user.status)
     host_preferences = getattr(getattr(user, "admin", None), "host_preferences", None)
