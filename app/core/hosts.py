@@ -649,7 +649,8 @@ class HostManager:
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
     # v9: include host id in prepared subscription data for per-admin host personalization.
-    STATE_CACHE_KEY = "state_v9"
+    # v10: an OpenVPN host's endpoints are part of what it prepares to.
+    STATE_CACHE_KEY = "state_v10"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):

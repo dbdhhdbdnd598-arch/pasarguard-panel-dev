@@ -111,10 +111,12 @@ def test_the_renamed_hosts_file_holds_the_same_remotes_as_the_shared_one():
 
     shared_files, renamed_files = _zip([shared]), _zip([renamed])
 
+    # both of the host's addresses (its own way in, sorted; the first is also its udp endpoint, written
+    # once), then its tcp endpoint
     assert (
         REMOTE.findall(next(iter(shared_files.values())))
         == REMOTE.findall(next(iter(renamed_files.values())))
-        == [("198.51.100.1", "1194", "udp"), ("198.51.100.2", "443", "tcp")]
+        == [("198.51.100.1", "1194", "udp"), ("203.0.113.9", "1194", "udp"), ("198.51.100.2", "443", "tcp")]
     )
 
 

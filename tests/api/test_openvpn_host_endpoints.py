@@ -216,6 +216,7 @@ def test_two_hosts_give_two_zip_files_each_with_its_own_connections(access_token
     netherlands = _create_host(access_token, openvpn_endpoints=ENDPOINTS[:1], remark="Netherlands")
     germany = _create_host(
         access_token,
+        address=["192.0.2.9"],
         openvpn_endpoints=[{"address": ADDRESS_B, "port": 1194, "protocol": "udp"}],
         remark="Germany",
         priority=2,
@@ -228,8 +229,10 @@ def test_two_hosts_give_two_zip_files_each_with_its_own_connections(access_token
         assert sorted(name for name in files if name.endswith(".ovpn")) == sorted(
             [f"{username}-openvpn-germany.ovpn", f"{username}-openvpn-netherlands.ovpn"]
         )
+        # each file holds that host's own way in first, then its endpoints
         assert REMOTE.findall(files[f"{username}-openvpn-germany.ovpn"].encode()) == [
-            (ADDRESS_B.encode(), b"1194", b"udp")
+            (b"192.0.2.9", b"1194", b"udp"),
+            (ADDRESS_B.encode(), b"1194", b"udp"),
         ]
     finally:
         _cleanup(access_token, user)
@@ -254,15 +257,18 @@ def test_the_cores_file_holds_every_endpoint_of_its_hosts(access_token, core):
     first = _create_host(access_token, openvpn_endpoints=ENDPOINTS[:2], remark="First")
     second = _create_host(
         access_token,
+        address=["192.0.2.9"],
         openvpn_endpoints=[{"address": ADDRESS_B, "port": 1194, "protocol": "udp"}],
         remark="Second",
         priority=2,
     )
     user = _user_with(access_token, first, second)
     try:
+        # both hosts' own way in and endpoints, in host order (the first host's first endpoint is its own way in)
         assert REMOTE.findall(_get(user, query=f"?core={core['id']}")) == [
             (ADDRESS_A.encode(), b"1194", b"udp"),
             (b"vpn.example.net", b"443", b"tcp"),
+            (b"192.0.2.9", b"1194", b"udp"),
             (ADDRESS_B.encode(), b"1194", b"udp"),
         ]
     finally:
