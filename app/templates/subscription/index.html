@@ -630,7 +630,7 @@
                 </button>
             </div>
             {% endif %}
-            {%- if openvpn and openvpn.transports %}
+            {%- if openvpn and openvpn.cores %}
             <style>
                 .openvpn-hint {
                     color: hsl(var(--muted-foreground));
@@ -639,7 +639,7 @@
                     margin: -4px 0 12px;
                 }
 
-                .openvpn-badge {
+                .openvpn-core-name {
                     background: hsl(var(--accent));
                     color: hsl(var(--accent-foreground));
                     padding: 2px 8px;
@@ -660,6 +660,13 @@
                     white-space: nowrap;
                 }
 
+                .openvpn-all-label {
+                    flex: 1;
+                    min-width: 0;
+                    font-size: 0.85rem;
+                    font-weight: 500;
+                }
+
                 @media screen and (max-width: 768px) {
                     .openvpn-remotes {
                         width: 100%;
@@ -672,20 +679,37 @@
             <div class="links-section openvpn-card" id="openvpn">
                 <h2>OpenVPN</h2>
                 <p class="openvpn-hint">Download the .ovpn profile for your connection, or copy its link to import it in your app.</p>
-                {% for transport in openvpn.transports %}
-                <div class="link-item openvpn-transport">
-                    <span class="openvpn-badge">{{ transport.transport }}</span>
-                    <span class="openvpn-remotes">{{ transport.remotes | join(', ') }}</span>
-                    <a class="open-button openvpn-download" href="{{ transport.url }}" download>Download .ovpn</a>
+                {% for core in openvpn.cores %}
+                <div class="link-item openvpn-core">
+                    <span class="openvpn-core-name">{{ core.name }}</span>
+                    <span class="openvpn-remotes">{{ core.remotes | join(', ') }}</span>
+                    <a class="open-button openvpn-download" href="{{ core.url }}" download>Download .ovpn</a>
                     <button
                         class="copy-button"
-                        data-link="{{ transport.url }}"
+                        data-link="{{ core.url }}"
                         onclick="copyLink(this.dataset.link, this)"
                     >
                         Copy link
                     </button>
+                    <button class="qr-button" data-link="{{ core.url }}">
+                        QR Code
+                    </button>
                 </div>
                 {% endfor %}
+                <div class="link-item openvpn-core openvpn-all">
+                    <span class="openvpn-all-label">Download all (.zip)</span>
+                    <a class="open-button openvpn-download" href="{{ openvpn.all_url }}" download>Download .zip</a>
+                    <button
+                        class="copy-button"
+                        data-link="{{ openvpn.all_url }}"
+                        onclick="copyLink(this.dataset.link, this)"
+                    >
+                        Copy link
+                    </button>
+                    <button class="qr-button" data-link="{{ openvpn.all_url }}">
+                        QR Code
+                    </button>
+                </div>
             </div>
             {%- endif %}
 

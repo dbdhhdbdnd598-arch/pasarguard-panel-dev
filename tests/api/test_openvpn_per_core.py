@@ -5,11 +5,11 @@ import io
 import re
 import zipfile
 
-import pytest
 from fastapi import status
 
 from app.subscription.config_cache import clear_sub_config_cache
 from tests.api import client
+from tests.api.conftest import _openvpn_core
 from tests.api.helpers import (
     auth_headers,
     create_core,
@@ -27,9 +27,6 @@ PROFILE_MEDIA_TYPE = "application/x-openvpn-profile"
 UDP, TCP = "ovpn-udp", "ovpn-tcp"
 
 
-def _openvpn_core(access_token: str, name: str, instances: list[dict]) -> dict:
-    return create_core(access_token, name=name, config={"instances": instances, "pki": "generate"}, type="openvpn")
-
 
 def _host(access_token: str, tag: str, port: int, address: str = HOST) -> dict:
     response = client.post(
@@ -45,40 +42,6 @@ def _host(access_token: str, tag: str, port: int, address: str = HOST) -> dict:
     )
     assert response.status_code == status.HTTP_201_CREATED, response.text
     return response.json()
-
-
-@pytest.fixture
-def two_cores(access_token):
-    """Core A: one udp and one tcp instance (one PKI). Core B: one udp instance, its own PKI. The user reaches all."""
-    clear_sub_config_cache()
-    core_a = _openvpn_core(
-        access_token,
-        "Core A",
-        [
-            {"tag": f"{UDP}-a", "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"},
-            {"tag": f"{TCP}-a", "protocol": "tcp", "port": 443, "network": "10.8.1.0/24"},
-        ],
-    )
-    core_b = _openvpn_core(
-        access_token, "Core B", [{"tag": f"{UDP}-b", "protocol": "udp", "port": 1195, "network": "10.9.0.0/24"}]
-    )
-    hosts = [
-        _host(access_token, f"{UDP}-a", 1194, "198.51.100.7"),
-        _host(access_token, f"{TCP}-a", 443, "198.51.100.8"),
-        _host(access_token, f"{UDP}-b", 1195, "203.0.113.9"),
-    ]
-    group = create_group(access_token, inbound_tags=[f"{UDP}-a", f"{TCP}-a", f"{UDP}-b"])
-    user = create_user(access_token, group_ids=[group["id"]])
-    try:
-        yield {"user": user, "core_a": core_a, "core_b": core_b}
-    finally:
-        clear_sub_config_cache()
-        delete_user(access_token, user["username"])
-        delete_group(access_token, group["id"])
-        for host in hosts:
-            client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
-        delete_core(access_token, core_a["id"])
-        delete_core(access_token, core_b["id"])
 
 
 def _unzip(body: bytes) -> dict[str, bytes]:
@@ -196,7 +159,7 @@ def test_the_admin_per_core_path_needs_users_read(two_cores):
 
 
 def test_the_zip_holds_one_file_per_core_the_user_can_reach(two_cores, access_token):
-    user, core_a, core_b = two_cores["user"], two_cores["core_a"], two_cores["core_b"]
+    user = two_cores["user"]
 
     response = _admin(access_token, user, "/all")
 

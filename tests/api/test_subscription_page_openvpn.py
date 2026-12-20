@@ -1,13 +1,23 @@
-"""The subscription web page lists a user's OpenVPN access: a card with the hosts, a download and a copy-link
-button per transport. Only for a user who has OpenVPN credentials; a user without them gets the page they
-always got. The password never reaches the page, and the recommended applications stay the admin's own."""
+"""The subscription web page lists a user's OpenVPN access: one row per core they can reach, with the core's name,
+its hosts, and Download, Copy link and QR buttons, plus a row to download every core in one zip. Only for a user who
+has OpenVPN credentials; a user without them gets the page they always got. The password never reaches the page."""
 
 import re
 
 from fastapi import status
 
 from tests.api import client
-from tests.api.helpers import auth_headers, create_group, create_user, delete_group, delete_user, unique_name
+from tests.api.helpers import (
+    auth_headers,
+    create_core,
+    create_group,
+    create_user,
+    delete_core,
+    delete_group,
+    delete_user,
+    get_inbounds,
+    unique_name,
+)
 from tests.api.test_user_openvpn import _stored_settings
 
 BROWSER_HEADERS = {"Accept": "text/html", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/147.0"}
@@ -18,82 +28,90 @@ def _page(user: dict):
     return client.get(user["subscription_url"], headers=BROWSER_HEADERS)
 
 
-def test_a_user_with_openvpn_gets_an_openvpn_card(openvpn_tcp_setup):
-    user, _ = openvpn_tcp_setup
+def _card(page: str) -> str:
+    match = re.search(r'<div class="links-section openvpn-card" id="openvpn">.*?</div>\s*</div>', page, re.DOTALL)
+    assert match, "the OpenVPN card is missing"
+    return match.group(0)
+
+
+def _rows(card: str) -> list[str]:
+    """The card's rows in order: one per core, then the Download all (.zip) row."""
+    return re.findall(r'<div class="link-item openvpn-core[^"]*">.*?</div>', card, re.DOTALL)
+
+
+def test_a_user_with_openvpn_gets_an_openvpn_card(two_cores):
+    user = two_cores["user"]
 
     page = _page(user)
 
     assert page.status_code == status.HTTP_200_OK
     assert page.text.count('id="openvpn"') == 1
-    assert "OpenVPN" in page.text
 
 
-def test_the_card_lists_each_transport_with_its_host_and_port(openvpn_tcp_setup):
+def test_the_card_lists_each_core_with_its_name_hosts_and_buttons(two_cores):
+    user, core_a, core_b = two_cores["user"], two_cores["core_a"], two_cores["core_b"]
+    token = user["subscription_url"].rsplit("/", 1)[-1]
+
+    card = _card(_page(user).text)
+    rows = _rows(card)
+
+    # Two core rows plus the Download all (.zip) row.
+    assert len(rows) == 3, rows
+    core_rows = rows[:2]
+    for row, name, host in zip(core_rows, ("Core A", "Core B"), ("198.51.100.7:1194", "203.0.113.9:1195")):
+        assert name in row
+        assert host in row
+    # Core A holds both of its instances in its one file.
+    assert "198.51.100.8:443" in core_rows[0]
+    assert f"http://testserver/sub/{token}/openvpn?core={core_a['id']}" in core_rows[0]
+    assert f"http://testserver/sub/{token}/openvpn?core={core_b['id']}" in core_rows[1]
+    # Every link on the card is absolute and carries the token.
+    hrefs = re.findall(r'href="([^"]+)"', card)
+    assert len(hrefs) == 3
+    assert all(h.startswith(f"http://testserver/sub/{token}/openvpn") for h in hrefs), hrefs
+    assert f"http://testserver/sub/{token}/openvpn/all" in hrefs
+
+
+def test_a_single_core_user_sees_one_core_row_and_the_all_row(openvpn_tcp_setup):
+    """A user with one core gets one card and its core row (plus the zip row), with both of the core's hosts."""
     user, _ = openvpn_tcp_setup
+    token = user["subscription_url"].rsplit("/", 1)[-1]
 
-    page = _page(user).text
-    card = _card(page)
+    card = _card(_page(user).text)
+    rows = _rows(card)
 
-    assert re.findall(
-        r'<span class="openvpn-badge">(\w+)</span>\s*<span class="openvpn-remotes">([^<]+)</span>', card
-    ) == [
-        ("UDP", f"{HOST}:1194"),
-        ("TCP", f"{HOST}:443"),
-    ]
+    assert len(rows) == 2, rows
+    assert f"{HOST}:1194" in rows[0] and f"{HOST}:443" in rows[0]
+    assert re.search(rf"http://testserver/sub/{re.escape(token)}/openvpn\?core=\d+", rows[0])
+    assert f"http://testserver/sub/{token}/openvpn/all" in rows[1]
 
 
-def test_a_tcp_only_user_sees_only_the_tcp_line(tcp_only_setup):
+def test_a_tcp_only_user_sees_only_the_tcp_host(tcp_only_setup):
     user, _ = tcp_only_setup
 
     card = _card(_page(user).text)
 
-    assert re.findall(r'<span class="openvpn-badge">(\w+)</span>', card) == ["TCP"]
-    assert f"{HOST}:443" in card
+    assert f"{HOST}:443" in card and f"{HOST}:1194" not in card
 
 
-def _card(page: str) -> str:
-    match = re.search(
-        r'<div class="links-section openvpn-card" id="openvpn">.*?</div>\s*</div>\s*</div>', page, re.DOTALL
-    )
-    assert match, "the OpenVPN card is missing"
-    return match.group(0)
-
-
-def _links(card: str) -> list[str]:
-    """The OpenVPN links on the card: each transport's download anchor and copy button."""
-    return re.findall(r'(?:href|data-link)="([^"]*/openvpn(?:-tcp)?)"', card)
-
-
-def test_the_download_and_copy_links_are_absolute_and_carry_the_token(openvpn_tcp_setup):
-    user, _ = openvpn_tcp_setup
-    token = user["subscription_url"].rsplit("/", 1)[-1]
-
+def test_every_row_has_download_copy_and_qr_reusing_the_pages_own_script(two_cores):
+    user = two_cores["user"]
     page = _page(user).text
-    links = _links(_card(page))
+    card = _card(page)
 
-    assert len(links) == 4
-    assert all(link.startswith("http://testserver/sub/") for link in links), links
-    assert all(token in link for link in links)
-    assert {link.rsplit("/", 1)[-1] for link in links} == {"openvpn", "openvpn-tcp"}
-    # One download anchor and one copy button per transport, each pointing at the same URL.
-    for href in (f"http://testserver/sub/{token}/openvpn", f"http://testserver/sub/{token}/openvpn-tcp"):
-        assert page.count(f'href="{href}"') == 1
-        assert page.count(f'data-link="{href}"') == 1
-    assert page.count('class="open-button openvpn-download"') == 2
-    assert page.count(" download>") == 2
-
-
-def test_the_copy_button_uses_the_pages_copy_script(openvpn_tcp_setup):
-    user, _ = openvpn_tcp_setup
-
-    page = _page(user).text
-
+    # Reuses the page's one copyLink and the page's one qr-button handler, with no second implementation.
     assert page.count("function copyLink(") == 1
-    assert 'onclick="copyLink(this.dataset.link, this)"' in page
+    assert page.count('const qrButtons = document.querySelectorAll(".qr-button");') == 1
+    assert card.count('onclick="copyLink(this.dataset.link, this)"') == 3
+    assert card.count('class="qr-button"') == 3
+    # Each row has its download anchor with the download attribute: two .ovpn, one .zip.
+    assert card.count(" download>") == 3
+    assert card.count("Download .ovpn") == 2
+    assert card.count("Download all (.zip)") == 1
 
 
-def test_the_password_is_nowhere_on_the_page(openvpn_tcp_setup):
-    user, _ = openvpn_tcp_setup
+def test_the_password_is_nowhere_on_the_page(two_cores):
+    user = two_cores["user"]
     password = _stored_settings(user["id"])["password"]
 
     page = _page(user)
@@ -102,10 +120,9 @@ def test_the_password_is_nowhere_on_the_page(openvpn_tcp_setup):
     assert "<auth-user-pass>" not in page.text
 
 
-def test_no_application_cards_are_added_for_openvpn(openvpn_tcp_setup, access_token):
-    """The recommended applications are the admin's own setting and nothing else: the page adds no card for
-    OpenVPN Connect, whether the user is bound by HWID or not."""
-    user, _ = openvpn_tcp_setup
+def test_no_application_cards_are_added_for_openvpn(two_cores, access_token):
+    """The recommended applications are the admin's own setting and nothing else."""
+    user = two_cores["user"]
     page = _page(user).text
     assert "OpenVPN Connect" not in page
     assert "connect-docs" not in page
@@ -123,16 +140,13 @@ def test_a_user_without_openvpn_gets_the_page_they_always_got(access_token):
 
         assert page.status_code == status.HTTP_200_OK
         assert "openvpn" not in page.text.lower()
-        assert "OpenVPN" not in page.text
-        assert 'class="openvpn-card"' not in page.text
+        assert 'id="openvpn"' not in page.text
     finally:
         delete_user(access_token, user["username"])
 
 
 def test_a_user_with_xray_only_gets_the_page_they_always_got(access_token):
     """An xray user of a panel that also has OpenVPN cores: nothing about OpenVPN on their page."""
-    from tests.api.helpers import create_core, delete_core, get_inbounds
-
     core = create_core(access_token)
     tag = next(tag for tag in get_inbounds(access_token) if "VLESS" in tag.upper())
     host = client.post(
@@ -161,12 +175,9 @@ def test_a_user_with_xray_only_gets_the_page_they_always_got(access_token):
         delete_core(access_token, core["id"])
 
 
-def test_the_share_links_of_a_mixed_user_still_carry_no_openvpn(openvpn_tcp_setup, access_token):
-    """A user of xray and OpenVPN: the page's share links are the v2ray ones only, in their own section; the
-    OpenVPN links live in their card, out of the reach of the Copy All button."""
-    from tests.api.helpers import create_core, delete_core, get_inbounds
-
-    user, group = openvpn_tcp_setup
+def test_the_share_links_of_a_mixed_user_still_carry_no_openvpn(two_cores, access_token):
+    """A user of xray and OpenVPN: the page's share links are the v2ray ones only; OpenVPN lives in its card."""
+    user, group = two_cores["user"], two_cores["group"]
     core = create_core(access_token)
     tag = next(tag for tag in get_inbounds(access_token) if "VLESS" in tag.upper())
     host = client.post(
@@ -196,12 +207,3 @@ def test_the_share_links_of_a_mixed_user_still_carry_no_openvpn(openvpn_tcp_setu
     finally:
         client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
         delete_core(access_token, core["id"])
-
-
-def test_a_user_bound_by_hwid_still_sees_the_openvpn_card(openvpn_tcp_setup):
-    """The card is the user's own access, so the HWID rule that hides the recommended apps does not hide it."""
-    user, _ = openvpn_tcp_setup
-
-    page = _page(user).text
-
-    assert 'id="openvpn"' in page

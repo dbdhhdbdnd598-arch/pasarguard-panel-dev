@@ -595,3 +595,61 @@ def _openvpn_core_with_tcp(access_token: str) -> dict:
         },
         type="openvpn",
     )
+
+
+# --- OpenVPN: two cores a user can both reach, for the per-core tests ---
+
+
+def _openvpn_core(access_token: str, name: str, instances: list[dict]) -> dict:
+    return create_core(access_token, name=name, config={"instances": instances, "pki": "generate"}, type="openvpn")
+
+
+def _openvpn_host(access_token: str, tag: str, port: int, address: str) -> dict:
+    response = client.post(
+        "/api/host/",
+        headers=auth_headers(access_token),
+        json={
+            "remark": unique_name(f"host_{tag}"),
+            "address": [address],
+            "port": port,
+            "inbound_tag": tag,
+            "priority": 1,
+        },
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    return response.json()
+
+
+@pytest.fixture
+def two_cores(access_token):
+    """Core A (one udp and one tcp instance, one PKI) and Core B (one udp instance, its own PKI); the user reaches
+    all three hosts."""
+    clear_sub_config_cache()
+    core_a = _openvpn_core(
+        access_token,
+        "Core A",
+        [
+            {"tag": "ovpn-udp-a", "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"},
+            {"tag": "ovpn-tcp-a", "protocol": "tcp", "port": 443, "network": "10.8.1.0/24"},
+        ],
+    )
+    core_b = _openvpn_core(
+        access_token, "Core B", [{"tag": "ovpn-udp-b", "protocol": "udp", "port": 1195, "network": "10.9.0.0/24"}]
+    )
+    hosts = [
+        _openvpn_host(access_token, "ovpn-udp-a", 1194, "198.51.100.7"),
+        _openvpn_host(access_token, "ovpn-tcp-a", 443, "198.51.100.8"),
+        _openvpn_host(access_token, "ovpn-udp-b", 1195, "203.0.113.9"),
+    ]
+    group = create_group(access_token, inbound_tags=["ovpn-udp-a", "ovpn-tcp-a", "ovpn-udp-b"])
+    user = create_user(access_token, group_ids=[group["id"]])
+    try:
+        yield {"user": user, "group": group, "core_a": core_a, "core_b": core_b}
+    finally:
+        clear_sub_config_cache()
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        for host in hosts:
+            client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
+        delete_core(access_token, core_a["id"])
+        delete_core(access_token, core_b["id"])

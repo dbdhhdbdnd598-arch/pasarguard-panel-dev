@@ -447,33 +447,41 @@ class SubscriptionOperation(BaseOperation):
 
     _OPENVPN_REMOTE = re.compile(r"^remote (\S+) (\d+) (\S+)$", re.MULTILINE)
 
-    async def openvpn_page_entries(self, user: UsersResponseWithInbounds, sub_url: str, request_url: str) -> dict:
+    async def openvpn_page_entries(
+        self, user: UsersResponseWithInbounds, sub_url: str, request_url: str, db: AsyncSession | None = None
+    ) -> dict:
         """The user's OpenVPN access for the subscription page, or ``{}`` when they have none.
 
-        Each entry of ``transports`` is a transport the profile has hosts on, with those hosts as ``host:port``
-        and the absolute link to its profile. The hosts are read off the profile itself, so the page can never
-        show a server the profile does not connect to. Nothing else of the profile is taken: the page must not
-        carry the credentials.
+        ``cores`` holds one entry per core the user can reach: the core's name, its hosts as ``host:port``
+        (every instance of the core, since its one file holds them all) and the absolute link to that file.
+        ``all_url`` is the zip of every core. The hosts are read off the rendered profiles themselves, so
+        the page can never show a server a profile does not connect to. Nothing else of a profile is
+        taken: the page must not carry the credentials.
         """
         credentials = user.proxy_settings.openvpn
         if not (credentials.username and credentials.password):
             return {}
         randomize_order = (await subscription_settings()).randomize_order
-        transports = []
-        for transport in OPENVPN_TRANSPORTS:
-            content = await self.openvpn_content(user, transport, randomize_order=randomize_order)
-            if content:
-                profile = content.decode() if isinstance(content, bytes) else content
-                transports.append(
-                    {
-                        "transport": transport.upper(),
-                        "remotes": [f"{host}:{port}" for host, port, _ in self._OPENVPN_REMOTE.findall(profile)],
-                        "url": self.absolute_sub_path(
-                            sub_url, "openvpn" if transport == "udp" else "openvpn-tcp", request_url
-                        ),
-                    }
-                )
-        return {"transports": transports} if transports else {}
+        core_names = await openvpn_core_names(db)
+        cores = []
+        for core_id, name in sorted(core_names.items()):
+            content = await self.openvpn_content(user, randomize_order=randomize_order, core_id=core_id)
+            if not content:
+                continue
+            profile = content.decode() if isinstance(content, bytes) else content
+            remotes = re.findall(r"^remote (\S+) (\d+) (udp|tcp)$", profile, re.MULTILINE)
+            if not remotes:
+                continue
+            cores.append(
+                {
+                    "id": core_id,
+                    "name": name,
+                    "remotes": [f"{host}:{port}" for host, port, _ in remotes],
+                    "transports": sorted({proto.upper() for _, _, proto in remotes}),
+                    "url": f"{self.absolute_sub_path(sub_url, 'openvpn', request_url)}?core={core_id}",
+                }
+            )
+        return {"cores": cores, "all_url": self.absolute_sub_path(sub_url, "openvpn/all", request_url)} if cores else {}
 
     @staticmethod
     def absolute_sub_path(sub_url: str, path: str, request_url: str) -> str:
@@ -697,7 +705,7 @@ class SubscriptionOperation(BaseOperation):
 
             openvpn = {}
             if is_allow_browser_config and sub_settings.manual_sub_request.openvpn:
-                openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url)
+                openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url, db)
             return HTMLResponse(
                 render_sub_page(
                     template,
