@@ -172,6 +172,14 @@ export const fetchUserSubscriptionContent = (userId: number, format: Subscriptio
     timeout: timeoutMs,
   })
 
+/** The user's .ovpn from the admin endpoint, the credentials inline. It holds the user's OpenVPN password, so it is never fetched through the public subscription link. */
+/** The user's OpenVPN download from the admin API: the default profile, or `suffix` naming a core (`?core=<id>`) or the zip (`/all`). */
+export const fetchUserOpenVpnConfig = (userId: number, suffix: string = '', timeoutMs = 15000) =>
+  $fetch<Blob, 'blob'>(`/api/user/by-id/${userId}/openvpn${suffix}`, {
+    responseType: 'blob',
+    timeout: timeoutMs,
+  })
+
 export const extractNameFromConfigUrl = (url: string): string | null => {
   const trimmedUrl = url.trim()
   const namePattern = /#([^#]*)/
@@ -366,3 +374,5 @@ export const downloadTextFile = (content: string, fileName: string, mimeType = T
   document.body.removeChild(anchor)
   window.URL.revokeObjectURL(downloadUrl)
 }
+
+export { buildOpenVpnDownloadFileName, buildOpenVpnProfileUrl, buildOpenVpnSplitUrl, buildOpenVpnAllUrl, buildOpenVpnCoreUrl, buildOpenVpnZipFileName, canDownloadOpenVpnConfig, openVpnMenuItems, type OpenVpnMenuItem } from '@/utils/openvpn-profile'

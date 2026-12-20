@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import secrets
@@ -20,6 +21,55 @@ def generate_mtproto_secret() -> str:
     d5e1f3a7b9c2 inlines the same ``secrets.token_hex(16)``; change both together.
     """
     return secrets.token_hex(16)
+
+
+# The node's rule for an OpenVPN username (backend/openvpn/user.go): it is written into management
+# replies and log lines and becomes the session's common name.
+_OPENVPN_USERNAME_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
+_UINT32_MAX = 4294967295
+
+
+def generate_openvpn_password() -> str:
+    """A new random OpenVPN password: one line of URL-safe ASCII, so it fits an auth-user-pass file.
+
+    The node compares it in clear over OpenVPN's management interface, so it cannot be hashed.
+    """
+    return secrets.token_urlsafe(24)
+
+
+class OpenVPNSettings(BaseModel):
+    # None means "no credential yet": the read path never invents one; write paths assign it.
+    username: str | None = None
+    password: str | None = None
+    # Concurrent OpenVPN sessions this user may hold; 0 means unlimited. Enforced by the node.
+    max_concurrent_connections: int = Field(default=0, ge=0, le=_UINT32_MAX, strict=True)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def validate_username(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("openvpn username must be a string")  # noqa: TRY004
+        value = value.strip()
+        if not value:
+            return None
+        if not _OPENVPN_USERNAME_RE.fullmatch(value):
+            raise ValueError("openvpn username must be 1..64 characters from [A-Za-z0-9_.@-]")
+        return value
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def validate_password(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("openvpn password must be a string")  # noqa: TRY004
+        # The password is one line of an auth-user-pass file, so it cannot hold line breaks.
+        if "\n" in value or "\r" in value:
+            raise ValueError("openvpn password must be a single line")
+        # Blank means "no password yet"; a write path that needs one issues it.
+        return value.strip() or None
 
 
 class VMessSettings(BaseModel):
@@ -53,6 +103,7 @@ class HysteriaSettings(BaseModel):
 
 class MasqueSettings(BaseModel):
     password: str = Field(default_factory=random_password, min_length=1)
+
 
 class WireGuardPeerIPs(BaseModel):
     peer_ips: list[str] = Field(default_factory=list)
@@ -171,8 +222,19 @@ class ProxyTable(BaseModel):
     hysteria: HysteriaSettings = Field(default_factory=HysteriaSettings)
     masque: MasqueSettings = Field(default_factory=MasqueSettings)
     mtproto: MtprotoSettings = Field(default_factory=MtprotoSettings)
+    openvpn: OpenVPNSettings = Field(default_factory=OpenVPNSettings)
 
     def dict(self, *, no_obj=True, **kwargs):
         if no_obj:
             return json.loads(self.model_dump_json())
         return super().model_dump(**kwargs)
+
+
+def settings_digest(proxy_settings) -> str:
+    """A digest of the proxy settings for a cache key, which must change whenever a credential changes.
+
+    Uses only what every settings object provides (``model_dump_json``). The dump holds every protocol's
+    credential in clear, so only its SHA-256 leaves this function and no plaintext credential is ever part
+    of a cache key.
+    """
+    return hashlib.sha256(proxy_settings.model_dump_json().encode()).hexdigest()

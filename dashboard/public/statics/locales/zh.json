@@ -363,7 +363,9 @@
         "outline": "Outline",
         "outlineDescription": "Outline VPN 配置格式",
         "wireguard": "WireGuard",
-        "wireguardDescription": "WireGuard 配置格式"
+        "wireguardDescription": "WireGuard 配置格式",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "OpenVPN 应用从订阅链接获取的 .ovpn 配置文件"
       },
       "configFormats": {
         "links": "链接",
@@ -374,6 +376,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "阻止"
       },
       "applications": {
@@ -1956,6 +1959,9 @@
       "fakeTlsDomain": "Fake TLS 域名",
       "fakeTlsDomainHelp": "必须是核心的 Fake TLS 域名之一。留空则使用核心的主域名。",
       "webAddressHelp": "每个地址都必须是核心的 WEB vhost 域名之一。WEB 链接始终使用 443 端口，因此会忽略端口设置。"
+    },
+    "openvpn": {
+      "hint": "OpenVPN 客户端直接连接此地址和端口。使用核心的服务器证书，因此 SNI、路径和安全设置不适用。"
     }
   },
   "inbound": "入站",
@@ -3928,6 +3934,79 @@
       "other": "其他",
       "sniLabel": "SNI",
       "sniDiscovered": "从 IP 发现"
+    },
+    "openvpn": {
+      "tab": {
+        "servers": "服务器",
+        "pki": "PKI"
+      },
+      "sectionDesc": {
+        "servers": "每个端口和客户端网络对应一个 OpenVPN 服务器。主机和分组通过名称引用服务器。",
+        "pki": "客户端用于验证服务器的证书。由面板创建；服务器密钥永不离开面板。"
+      },
+      "instance": {
+        "title": "服务器 {{number}}",
+        "remove": "删除服务器",
+        "add": "添加服务器",
+        "maxReached": "每个核心最多 16 个服务器。"
+      },
+      "field": {
+        "tag": "名称（标签）",
+        "tagHint": "主机和分组通过它引用。",
+        "protocol": "协议",
+        "port": "端口",
+        "network": "客户端网络",
+        "networkHint": "客户端从中获取地址。不能与其他服务器重叠。",
+        "cipher": "加密算法",
+        "auth": "摘要算法",
+        "keepalive": "保活",
+        "keepaliveHint": "每 N 秒 ping 一次，超过 M 秒后重连。",
+        "tunMtu": "隧道 MTU",
+        "tunMtuHint": "0 表示使用 OpenVPN 默认值。",
+        "maxClients": "默认连接数上限",
+        "maxClientsHint": "每个用户在此服务器的同时会话数。0 表示不限；单个用户的限制优先。",
+        "dnsServers": "DNS 服务器",
+        "dnsServersHint": "下发给客户端。逗号分隔；留空则使用客户端自己的。",
+        "redirectGateway": "全部流量经由 VPN",
+        "redirectGatewayHint": "开启后客户端所有流量经过此服务器。关闭时只能访问 VPN 网络。"
+      },
+      "protocol": {
+        "udp": "UDP（推荐）",
+        "tcp": "TCP"
+      },
+      "fixIssues": "保存前请修正标记的字段。",
+      "issue": {
+        "instances": "请至少添加一个服务器。",
+        "tag": "1 到 64 个字母、数字、点、下划线或连字符；在本核心内唯一。",
+        "port": "1 到 65535 的整数。",
+        "network": "IPv4 网络，如 10.8.0.0/24，前缀 /24 到 /30，且不与其他服务器重叠。",
+        "keepalive": "两个以秒为单位的整数，第二个不小于第一个。",
+        "maxClients": "0 到 4294967295 的整数。",
+        "dnsServers": "逗号分隔的 IP 地址，或留空。",
+        "tunMtu": "0 为默认值，或 576 到 9000 的整数。"
+      },
+      "pki": {
+        "titleNew": "创建核心时生成 PKI",
+        "titleReady": "PKI 已就绪",
+        "titleMissing": "尚无 PKI",
+        "caReference": "CA：{{reference}}",
+        "generate": "生成 PKI",
+        "rotate": "轮换 PKI",
+        "rotated": "已生成新的 PKI。",
+        "rotateFailed": "无法生成新的 PKI。",
+        "desc": "面板创建证书颁发机构、服务器证书和 tls-crypt 密钥。客户端通过证书颁发机构验证服务器；服务器密钥永不离开面板。",
+        "rotateHint": "轮换后客户端需要信任新的证书颁发机构，因此已下载的每个 .ovpn 都会失效，直到用户重新获取订阅。",
+        "contents": "客户端收到的内容",
+        "caCert": "证书颁发机构（CA）证书",
+        "serverCert": "服务器证书",
+        "tlsCryptKey": "tls-crypt 密钥",
+        "confirmTitle": "生成新的 PKI？",
+        "confirmDescription": "已下载的每个 .ovpn 都会失效，直到每个用户重新获取订阅。面板不会断开当前连接；它们会在下次重连时失败。",
+        "confirmAction": "生成新的 PKI"
+      },
+      "switchKindTitle": "更改核心类型？",
+      "switchKindDescription": "OpenVPN 配置将被丢弃。核心名称会保留。",
+      "switchKindConfirm": "丢弃并更改类型"
     }
   },
   "settings.cores.title": "核心",
@@ -3986,7 +4065,17 @@
     "proxySettings.mtprotoMaxUniqueIps": "MTProto 最大 IP 数",
     "proxySettings.mtprotoLimitPlaceholder": "核心默认值",
     "proxySettings.mtprotoLimitInvalid": "必须是 0 到 4294967295 之间的整数",
-    "proxySettings.mtprotoLimitsHint": "留空则使用 MTProto 核心的设置。限制在每个节点上分别生效。"
+    "proxySettings.mtprotoLimitsHint": "留空则使用 MTProto 核心的设置。限制在每个节点上分别生效。",
+    "proxySettings.openvpnHint": "OpenVPN 用户名就是该用户自己的用户名。此处显示当前密码：留空则保留，或生成新密码。用户名超过 64 个字符时，在缩短之前无法使用 OpenVPN。",
+    "proxySettings.openvpnPassword": "OpenVPN 密码",
+    "proxySettings.openvpnPasswordPlaceholder": "留空则保留当前密码",
+    "proxySettings.openvpnPasswordPlaceholderNew": "留空则在保存时生成",
+    "proxySettings.openvpnPasswordInvalid": "密码必须是单行且不超过 256 个字符",
+    "proxySettings.generateOpenVpnPassword": "生成 OpenVPN 密码",
+    "proxySettings.openvpnGenerated": "已生成新的 OpenVPN 密码",
+    "proxySettings.openvpnMaxConnections": "OpenVPN 最大连接数",
+    "proxySettings.openvpnLimitInvalid": "必须是 0 到 4294967295 的整数",
+    "proxySettings.openvpnLimitHint": "该用户可同时连接的设备数。0 表示使用服务器默认值，即不限。"
   },
   "userSettings": {
     "subscriptionUrlCopied": "订阅链接已复制到剪贴板"
@@ -4119,7 +4208,15 @@
     "activeNextPlanTitle": "激活用户的下一个计划",
     "activeNextPlanPrompt": "您确定要为「{{name}}」激活下一个计划吗？",
     "activeNextPlanSubmit": "激活下一个计划",
-    "downloadStarted": "开始下载"
+    "downloadStarted": "开始下载",
+    "copyOpenVpnLink": "复制 OpenVPN 链接",
+    "openVpnDownloadCore": "下载 {{core}} (.ovpn)",
+    "openVpnCopyCore": "复制链接：{{core}}",
+    "openVpnQrCore": "二维码：{{core}}",
+    "openVpnDownloadAll": "下载全部 (.zip)",
+    "openVpnCopyAll": "复制链接：全部服务器 (.zip)",
+    "openVpnQrAll": "二维码：全部服务器 (.zip)",
+    "openVpnLinkCopied": "OpenVPN 链接已复制到剪贴板"
   },
   "setOwnerModal": {
     "title": "设置所有者",

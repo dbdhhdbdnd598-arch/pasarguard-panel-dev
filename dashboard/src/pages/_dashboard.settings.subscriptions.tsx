@@ -61,6 +61,7 @@ export default function SubscriptionSettings() {
         clash: true,
         clash_meta: true,
         outline: true,
+        openvpn: true,
       },
     },
   })
@@ -153,6 +154,7 @@ export default function SubscriptionSettings() {
           clash: subscriptionData.manual_sub_request?.clash ?? true,
           clash_meta: subscriptionData.manual_sub_request?.clash_meta ?? true,
           outline: subscriptionData.manual_sub_request?.outline ?? true,
+          openvpn: subscriptionData.manual_sub_request?.openvpn ?? true,
         },
       })
     }
@@ -316,6 +318,7 @@ export default function SubscriptionSettings() {
           clash: subscriptionData.manual_sub_request?.clash ?? true,
           clash_meta: subscriptionData.manual_sub_request?.clash_meta ?? true,
           outline: subscriptionData.manual_sub_request?.outline ?? true,
+          openvpn: subscriptionData.manual_sub_request?.openvpn ?? true,
         },
       })
       toast.success(t('settings.subscriptions.cancelSuccess'))

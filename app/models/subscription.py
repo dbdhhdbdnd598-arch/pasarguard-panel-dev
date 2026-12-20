@@ -290,6 +290,19 @@ class SubscriptionInboundData(BaseModel):
     mtproto_native: bool = Field(True)
     mtproto_web_vhosts: list[dict[str, str]] = Field(default_factory=list)
 
+    # OpenVPN: what the client's .ovpn needs from the server instance. The CA and the tls-crypt key are
+    # shared by every client; the server key stays on the panel and the node and is never here.
+    openvpn_cipher: str = Field("AES-256-GCM")
+    openvpn_auth: str = Field("SHA256")
+    openvpn_keepalive: str = Field("10 60")
+    openvpn_tun_mtu: int = Field(0)
+    openvpn_redirect_gateway: bool = Field(False)
+    openvpn_dns_servers: list[str] = Field(default_factory=list)
+    openvpn_ca_cert: str = Field("")
+    openvpn_tls_crypt_key: str = Field("")
+    # The core the instance belongs to: its servers share a PKI, so a profile is built per core.
+    openvpn_core_id: int | None = Field(default=None)
+
     # Flow (from inbound, user can override)
     inbound_flow: str = Field("")
 

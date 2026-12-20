@@ -442,7 +442,9 @@
         "outline": "Outline",
         "outlineDescription": "Outline VPN configuration format",
         "wireguard": "WireGuard",
-        "wireguardDescription": "WireGuard configuration format"
+        "wireguardDescription": "WireGuard configuration format",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "The .ovpn profile an OpenVPN app imports from the subscription link"
       },
       "configFormats": {
         "links": "Links",
@@ -453,6 +455,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "Block"
       },
       "applications": {
@@ -1994,6 +1997,9 @@
       "fakeTlsDomain": "Fake TLS domain",
       "fakeTlsDomainHelp": "Must be one of the core's fake TLS domains. Leave empty to use the core's main domain.",
       "webAddressHelp": "Each address must be one of the core's WEB vhost domains. WEB links always use port 443, so the port is ignored."
+    },
+    "openvpn": {
+      "hint": "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply."
     }
   },
   "inbound": "Inbound",
@@ -2246,7 +2252,17 @@
     "editError": "Failed to update user «{{name}}»",
     "createError": "Failed to create user «{{name}}»",
     "selectStatus": "Select status",
-    "selectedTemplates": "{{count}} Template(s) selected"
+    "selectedTemplates": "{{count}} Template(s) selected",
+    "proxySettings.openvpnHint": "The OpenVPN username is this user's own username. The current password is shown: leave it empty to keep it, or generate a new one. A username longer than 64 characters gets no OpenVPN access until it is shortened.",
+    "proxySettings.openvpnPassword": "OpenVPN password",
+    "proxySettings.openvpnPasswordPlaceholder": "Empty keeps the current password",
+    "proxySettings.openvpnPasswordPlaceholderNew": "Empty generates one on save",
+    "proxySettings.openvpnPasswordInvalid": "The password must be a single line of at most 256 characters",
+    "proxySettings.generateOpenVpnPassword": "Generate OpenVPN password",
+    "proxySettings.openvpnGenerated": "A new OpenVPN password was generated",
+    "proxySettings.openvpnMaxConnections": "OpenVPN max connections",
+    "proxySettings.openvpnLimitInvalid": "Must be a whole number from 0 to 4294967295",
+    "proxySettings.openvpnLimitHint": "How many devices this user may connect at once. 0 uses the server default, which is unlimited."
   },
   "userSettings": {
     "subscriptionUrlCopied": "Subscription URL copied to clipboard"
@@ -3991,6 +4007,79 @@
       "other": "Other",
       "sniLabel": "SNI",
       "sniDiscovered": "discovered from IP"
+    },
+    "openvpn": {
+      "tab": {
+        "servers": "Servers",
+        "pki": "PKI"
+      },
+      "sectionDesc": {
+        "servers": "One OpenVPN server per port and client network. Hosts and groups refer to a server by its name.",
+        "pki": "The certificates every client verifies the server with. The panel creates them; the server key never leaves the panel."
+      },
+      "instance": {
+        "title": "Server {{number}}",
+        "remove": "Remove server",
+        "add": "Add server",
+        "maxReached": "A core allows at most 16 servers."
+      },
+      "field": {
+        "tag": "Name (tag)",
+        "tagHint": "Hosts and groups refer to it.",
+        "protocol": "Protocol",
+        "port": "Port",
+        "network": "Client network",
+        "networkHint": "Where clients get their addresses. It must not overlap another server.",
+        "cipher": "Cipher",
+        "auth": "Digest",
+        "keepalive": "Keepalive",
+        "keepaliveHint": "Ping every N seconds, reconnect after M.",
+        "tunMtu": "TUN MTU",
+        "tunMtuHint": "0 uses the OpenVPN default.",
+        "maxClients": "Connection limit default",
+        "maxClientsHint": "Concurrent sessions per user on this server. 0 is unlimited; a per-user limit overrides it.",
+        "dnsServers": "DNS servers",
+        "dnsServersHint": "Pushed to clients. Comma-separated; empty uses the client's own.",
+        "redirectGateway": "Route all traffic through the VPN",
+        "redirectGatewayHint": "Clients send all their traffic through this server. Off lets them reach only the VPN network."
+      },
+      "protocol": {
+        "udp": "UDP (recommended)",
+        "tcp": "TCP"
+      },
+      "fixIssues": "Fix the highlighted fields before saving.",
+      "issue": {
+        "instances": "Add at least one server.",
+        "tag": "1 to 64 letters, digits, dot, underscore or dash; unique in this core.",
+        "port": "A whole number from 1 to 65535.",
+        "network": "An IPv4 network such as 10.8.0.0/24, with a prefix from /24 to /30, that does not overlap another server.",
+        "keepalive": "Two whole numbers in seconds, the second at least the first.",
+        "maxClients": "A whole number from 0 to 4294967295.",
+        "dnsServers": "Comma-separated IP addresses, or leave empty.",
+        "tunMtu": "0 for the default, or a whole number from 576 to 9000."
+      },
+      "pki": {
+        "titleNew": "PKI is generated when the core is created",
+        "titleReady": "PKI is ready",
+        "titleMissing": "No PKI",
+        "caReference": "CA {{reference}}",
+        "generate": "Generate PKI",
+        "rotate": "Rotate PKI",
+        "rotated": "A new PKI was generated.",
+        "rotateFailed": "Could not generate a new PKI.",
+        "desc": "The panel creates the certificate authority, the server certificate and the tls-crypt key. Clients verify the server with the certificate authority; the server key never leaves the panel.",
+        "rotateHint": "Rotating gives every client a new certificate authority to trust, so every .ovpn already downloaded stops working until the user fetches their subscription again.",
+        "contents": "What clients receive",
+        "caCert": "Certificate authority (CA) certificate",
+        "serverCert": "Server certificate",
+        "tlsCryptKey": "tls-crypt key",
+        "confirmTitle": "Generate a new PKI?",
+        "confirmDescription": "Every .ovpn already downloaded stops working until each user fetches their subscription again. Running connections are not dropped by the panel; they fail on their next reconnect.",
+        "confirmAction": "Generate new PKI"
+      },
+      "switchKindTitle": "Change core type?",
+      "switchKindDescription": "Your OpenVPN configuration will be discarded. The core name will be kept.",
+      "switchKindConfirm": "Discard and change type"
     }
   },
   "settings.cores.title": "Cores",
@@ -4178,7 +4267,15 @@
     "activeNextPlanTitle": "Activate User Next Plan",
     "activeNextPlanPrompt": "Are you sure you want to activate next plan for «{{name}}»?",
     "activeNextPlanSubmit": "Activate Next Plan",
-    "downloadStarted": "Download started"
+    "downloadStarted": "Download started",
+    "copyOpenVpnLink": "Copy OpenVPN link",
+    "openVpnDownloadCore": "Download {{core}} (.ovpn)",
+    "openVpnCopyCore": "Copy link: {{core}}",
+    "openVpnQrCore": "QR code: {{core}}",
+    "openVpnDownloadAll": "Download all (.zip)",
+    "openVpnCopyAll": "Copy link: all cores (.zip)",
+    "openVpnQrAll": "QR code: all cores (.zip)",
+    "openVpnLinkCopied": "OpenVPN link copied to clipboard"
   },
   "setOwnerModal": {
     "title": "Set Owner",

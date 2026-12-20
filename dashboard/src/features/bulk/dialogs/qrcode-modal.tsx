@@ -8,10 +8,12 @@ import useDirDetection from '@/hooks/use-dir-detection'
 interface QRCodeModalProps {
   subscribeUrl: string | null
   username: string
+  /** Optional caption under the code; defaults to the bulk page's "Subscribe Link" label. */
+  caption?: string
   onCloseModal: () => void
 }
 
-const QRCodeModal: FC<QRCodeModalProps> = memo(({ subscribeUrl, username, onCloseModal }) => {
+const QRCodeModal: FC<QRCodeModalProps> = memo(({ subscribeUrl, username, caption, onCloseModal }) => {
   const isOpen = subscribeUrl !== null
 
   const { t } = useTranslation()
@@ -35,7 +37,7 @@ const QRCodeModal: FC<QRCodeModalProps> = memo(({ subscribeUrl, username, onClos
                 <QRCodeCanvas value={subscribeQrLink} size={300} className="h-auto w-full max-w-full rounded-md bg-white p-2" />
               </div>
             </div>
-            <span className="text-center">{t('qrcodeDialog.sublink', { username, defaultValue: "{{username}}'s Subscribe Link" })}</span>
+            <span className="text-center">{caption ?? t('qrcodeDialog.sublink', { username, defaultValue: "{{username}}'s Subscribe Link" })}</span>
           </div>
         </div>
       </DialogContent>

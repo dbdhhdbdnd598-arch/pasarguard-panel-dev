@@ -81,6 +81,7 @@ from app.models.user import (
     ExpiredUsersQuery,
     ModifyUserByTemplate,
     NextPlanModel,
+    OpenVPNCoreRef,
     RemoveUsersResponse,
     UserCreate,
     UserListQuery,
@@ -119,6 +120,11 @@ from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_
 from app.utils.jwt import create_subscription_token
 from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
+from app.utils.openvpn import (
+    prepare_openvpn_credentials,
+    reachable_openvpn_cores,
+    reachable_openvpn_cores_for_users,
+)
 from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
@@ -361,6 +367,7 @@ class UserOperation(BaseOperation):
                 db,
                 groups,
                 user_to_create.proxy_settings,
+                username=user_to_create.username,
             )
 
         duplicate_key = _duplicate_wireguard_public_key_usernames(users_to_create)
@@ -391,11 +398,13 @@ class UserOperation(BaseOperation):
 
         users_list = []
         for db_user in db_users:
-            users_list.append(await self.validate_user(db_user))
+            users_list.append(await self.validate_user(db_user, db=db))
 
         return [user.subscription_url for user in users_list]
 
-    async def validate_user(self, db_user: User, include_subscription_url: bool = True) -> UserNotificationResponse:
+    async def validate_user(
+        self, db_user: User, include_subscription_url: bool = True, db: AsyncSession | None = None
+    ) -> UserNotificationResponse:
         lifetime_used_traffic = db_user.lifetime_used_traffic
         group_ids = list(db_user.group_ids or [])
         group_names = list(db_user.group_names or [])
@@ -405,6 +414,9 @@ class UserOperation(BaseOperation):
         user.group_names = group_names
         if include_subscription_url:
             user.subscription_url = await self.generate_subscription_url(user)
+        user.openvpn_cores = [
+            OpenVPNCoreRef(id=core.id, name=core.name) for core in await reachable_openvpn_cores(db, db_user)
+        ]
         return user
 
     @staticmethod
@@ -462,8 +474,10 @@ class UserOperation(BaseOperation):
         groups: list,
         proxy_settings: ProxyTable,
         *,
+        username: str,
         exclude_user_id: int | None = None,
         current_mtproto_secret: str | None = None,
+        current_openvpn_password: str | None = None,
     ) -> ProxyTable:
         try:
             proxy_settings = await prepare_wireguard_keys(
@@ -472,11 +486,18 @@ class UserOperation(BaseOperation):
                 groups,
                 exclude_user_id=exclude_user_id,
             )
-            return await prepare_mtproto_secret(
+            proxy_settings = await prepare_mtproto_secret(
                 db,
                 proxy_settings,
                 current_secret=current_mtproto_secret,
                 exclude_user_id=exclude_user_id,
+            )
+            return await prepare_openvpn_credentials(
+                db,
+                proxy_settings,
+                username=username,
+                groups=groups,
+                current_password=current_openvpn_password,
             )
         except ValueError as exc:
             await self.raise_error(message=str(exc), code=400, db=db)
@@ -490,6 +511,7 @@ class UserOperation(BaseOperation):
             db,
             groups,
             ProxyTable.model_validate(build_revoked_proxy_settings(db_user)),
+            username=db_user.username,
             exclude_user_id=db_user.id,
         )
 
@@ -734,7 +756,9 @@ class UserOperation(BaseOperation):
         db_admin = await get_admin(db, admin.username, load_users=False, load_usage_logs=False)
         # peer IPs are never taken from input; the subnet pool assigns them at creation
         new_user.proxy_settings.wireguard.peer_ips = []
-        new_user.proxy_settings = await self._prepare_user_proxy_settings(db, all_groups, new_user.proxy_settings)
+        new_user.proxy_settings = await self._prepare_user_proxy_settings(
+            db, all_groups, new_user.proxy_settings, username=new_user.username
+        )
 
         try:
             db_user = await create_user(db, new_user, all_groups, db_admin)
@@ -878,8 +902,10 @@ class UserOperation(BaseOperation):
             db,
             effective_groups,
             proxy_settings_to_prepare,
+            username=db_user.username,
             exclude_user_id=db_user.id,
             current_mtproto_secret=current_proxy_settings.mtproto.secret,
+            current_openvpn_password=current_proxy_settings.openvpn.password,
         )
         if modified_user.proxy_settings is not None or prepared_proxy_settings.dict() != current_proxy_settings_data:
             modified_user.proxy_settings = prepared_proxy_settings
@@ -1520,6 +1546,11 @@ class UserOperation(BaseOperation):
 
             for user, url in zip(users, urls):
                 user.subscription_url = url
+
+        with phase("users.openvpn_cores"):
+            cores_by_user = await reachable_openvpn_cores_for_users(db, users)
+        for user in users:
+            user.openvpn_cores = [OpenVPNCoreRef(id=core.id, name=core.name) for core in cores_by_user.get(user.id, ())]
 
         response = UsersResponse(users=users, total=count)
 

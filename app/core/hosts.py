@@ -274,6 +274,35 @@ async def _prepare_subscription_inbound_data(
             else None,
         )
 
+    if protocol == "openvpn":
+        # The client verifies the panel's own CA, so a host's SNI, path and security overrides do not apply.
+        return SubscriptionInboundData(
+            id=host.id,
+            remark=host.remark,
+            inbound_tag=host.inbound_tag,
+            protocol=protocol,
+            address=list(host.address) if host.address else ["{SERVER_IP}"],
+            port=[host.port] if host.port else [inbound_config["listen_port"]],
+            network=inbound_config.get("network", "udp"),
+            tls_config=TLSConfig(tls="tls"),
+            transport_config=TCPTransportConfig(path="", host=[]),
+            mux_settings=None,
+            openvpn_cipher=inbound_config["cipher"],
+            openvpn_auth=inbound_config["auth"],
+            openvpn_keepalive=inbound_config["keepalive"],
+            openvpn_tun_mtu=inbound_config["tun_mtu"],
+            openvpn_redirect_gateway=inbound_config["redirect_gateway"],
+            openvpn_dns_servers=list(inbound_config.get("dns_servers") or []),
+            openvpn_ca_cert=inbound_config["ca_cert"],
+            openvpn_tls_crypt_key=inbound_config["tls_crypt_key"],
+            openvpn_core_id=inbound_config.get("core_id"),
+            priority=host.priority,
+            status=list(host.status) if host.status else None,
+            subscription_templates=host.subscription_templates.model_dump(exclude_none=True)
+            if host.subscription_templates
+            else None,
+        )
+
     sni_list = _string_list(host.sni) if host.sni else _string_list(inbound_config.get("sni", []))
     host_list = _string_list(host.host) if host.host else _string_list(inbound_config.get("host", []))
     address_list = _string_list(host.address) if host.address else []

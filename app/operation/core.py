@@ -1,10 +1,13 @@
 import asyncio
 from typing import NamedTuple
 
+from sqlalchemy import delete, select
+
 from app import notification
 from app.core.hosts import host_manager
 from app.core.live_update import node_facing, only_live_parts_changed
 from app.core.manager import core_manager
+from app.core.openvpn import OpenVPNKeyStore, generate_openvpn_pki, openvpn_public_pki, seal_pki
 from app.db import AsyncSession
 from app.db.crud.core import (
     create_core_config,
@@ -24,7 +27,7 @@ from app.db.crud.wireguard import (
     wg_core_interfaces,
     wg_core_subnets,
 )
-from app.db.models import CoreType
+from app.db.models import CoreConfig, CoreType, ProxyHost, ProxyInbound, inbounds_groups_association
 from app.models.admin import AdminDetails
 from app.models.certificate import CertificateFingerprintRequest, CertificateFingerprintResponse
 from app.models.core import (
@@ -42,10 +45,55 @@ from app.models.reality_scan import RealityScanRequest, RealityScanResult
 from app.node.sync import sync_users
 from app.operation import BaseOperation
 from app.utils.certificate import CertificateFingerprintError, get_certificate_fingerprint
+from app.utils.jwt import get_secret_key
 from app.utils.logger import get_logger
+from app.utils.openvpn import openvpn_core_tags
 from app.utils.reality_scan import RealityScanError, scan_reality_target
 
 logger = get_logger("core-operation")
+
+
+class OpenVPNConfigError(ValueError):
+    """The request's OpenVPN config cannot be turned into a storable one."""
+
+
+def _openvpn_pki_action(config: dict) -> str:
+    """What to do with the PKI: ``generate``, ``keep`` or ``rotate``. Anything else is refused."""
+    pki = config.get("pki")
+    if pki is None or pki == "generate":
+        return "generate"
+    if pki == "keep":
+        return "keep"
+    if pki == "rotate":
+        return "rotate"
+    if isinstance(pki, dict):
+        return "keep"
+    raise OpenVPNConfigError('pki must be "generate", "rotate" or "keep"; the panel generates the PKI')
+
+
+async def _resolve_openvpn_config(config: dict, stored_config: dict | None, key_store) -> dict:
+    """The config as it is stored: the requested instances with the PKI they should have.
+
+    The PKI is never taken from a request. On create the panel generates it; on modify an absent or
+    ``keep`` PKI keeps the stored one, so an edit of a port does not invalidate every client, and
+    ``rotate`` replaces it. The server key is sealed before it is stored anywhere.
+    """
+    if not isinstance(config, dict) or not isinstance(config.get("instances"), list):
+        raise OpenVPNConfigError("instances must be a list of server instances")
+    action = _openvpn_pki_action(config)
+    stored_pki = (stored_config or {}).get("pki") if isinstance(stored_config, dict) else None
+
+    if action == "generate":
+        if stored_pki is not None:
+            raise OpenVPNConfigError('pki must be "keep" or "rotate" once the core exists')
+        pki = seal_pki(generate_openvpn_pki(), key_store)
+    elif action == "rotate":
+        pki = seal_pki(generate_openvpn_pki(), key_store)
+    else:
+        if not isinstance(stored_pki, dict):
+            raise OpenVPNConfigError('the core has no PKI to keep; use "rotate" to generate one')
+        pki = stored_pki
+    return {**config, "pki": pki}
 
 
 class CoreModification(NamedTuple):
@@ -154,6 +202,12 @@ class CoreOperation(BaseOperation):
         return RealityScanResult.model_validate(result)
 
     async def create_core(self, db: AsyncSession, new_core: CoreCreate, admin: AdminDetails) -> CoreResponse:
+        if new_core.type == CoreType.openvpn:
+            try:
+                key_store = OpenVPNKeyStore(await get_secret_key())
+                new_core.config = await _resolve_openvpn_config(new_core.config, None, key_store)
+            except Exception as e:
+                await self.raise_error(message=e, code=400, db=db)
         try:
             validated_core = core_manager.validate_core(
                 new_core.config,
@@ -202,14 +256,30 @@ class CoreOperation(BaseOperation):
         # validation, the WireGuard subnet check and the write all see it.
         if modified_core.type is None:
             modified_core.type = db_core.type
+        if modified_core.type == CoreType.openvpn:
+            try:
+                key_store = OpenVPNKeyStore(await get_secret_key())
+                modified_core.config = await _resolve_openvpn_config(modified_core.config, db_core.config, key_store)
+            except Exception as e:
+                await self.raise_error(message=e, code=400, db=db)
+        return await self._modify_core_with_config(db, db_core, modified_core, admin)
+
+    async def _modify_core_with_config(
+        self, db: AsyncSession, db_core: CoreConfig, modified_core: CoreCreate, admin: AdminDetails
+    ) -> CoreModification:
+        """Validate a complete core config, store it, and apply it to hosts (and WireGuard pools)."""
         was_wg = bool(wg_core_interfaces(db_core))
         # What nodes run now, read before update_core replaces it.
         before = node_facing(await core_manager.get_core(db_core.id))
         try:
             validated_core = core_manager.validate_core(
                 modified_core.config,
-                modified_core.exclude_inbound_tags if modified_core.exclude_inbound_tags is not None else db_core.exclude_inbound_tags,
-                modified_core.fallbacks_inbound_tags if modified_core.fallbacks_inbound_tags is not None else db_core.fallbacks_inbound_tags,
+                modified_core.exclude_inbound_tags
+                if modified_core.exclude_inbound_tags is not None
+                else db_core.exclude_inbound_tags,
+                modified_core.fallbacks_inbound_tags
+                if modified_core.fallbacks_inbound_tags is not None
+                else db_core.fallbacks_inbound_tags,
                 modified_core.type,
             )
         except Exception as e:
@@ -234,12 +304,56 @@ class CoreOperation(BaseOperation):
 
         return CoreModification(core, only_live_parts_changed(before, node_facing(validated_core)))
 
+    async def get_openvpn_server_config(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> dict:
+        """An OpenVPN core's server instances and the PKI pieces a client receives. Never the server key."""
+        db_core = await self.get_openvpn_core(db, core_id)
+        # The manager holds the config after validation, with every default written out.
+        core = await core_manager.get_core(db_core.id)
+        return {
+            "id": db_core.id,
+            "name": db_core.name,
+            "instances": dict(core)["instances"],
+            "pki": openvpn_public_pki(core["pki"]),
+        }
+
+    async def get_openvpn_core(self, db: AsyncSession, core_id: int) -> CoreConfig:
+        db_core = await self.get_validated_core_config(db, core_id)
+        if db_core.type != CoreType.openvpn:
+            await self.raise_error(message=f'Core "{db_core.name}" is not an OpenVPN core', code=400, db=db)
+        return db_core
+
+    async def rotate_openvpn_pki(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> dict:
+        """Replace an OpenVPN core's PKI: a new CA, server certificate, server key and tls-crypt key.
+
+        Every client's stored .ovpn stops working until it fetches its subscription again. The
+        instances are kept as they are, and the new key is sealed before it is stored.
+        """
+        db_core = await self.get_openvpn_core(db, core_id)
+        key_store = OpenVPNKeyStore(await get_secret_key())
+        modified_core = CoreCreate(
+            name=db_core.name,
+            type=CoreType.openvpn,
+            config={**db_core.config, "pki": seal_pki(generate_openvpn_pki(), key_store)},
+            exclude_inbound_tags=[],
+            fallbacks_inbound_tags=[],
+        )
+        # The PKI is made here, not taken from a request, so it skips the request's pki resolution.
+        core = (await self._modify_core_with_config(db, db_core, modified_core, admin)).core
+        return {
+            "id": core.id,
+            "name": core.name,
+            "instances": core.config["instances"],
+            "pki": openvpn_public_pki(core.config["pki"]),
+        }
+
     async def delete_core(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> None:
         if core_id == 1:
             return await self.raise_error(message="Cannot delete default core config", code=403)
 
         db_core = await self.get_validated_core_config(db, core_id)
         was_wg = bool(wg_core_interfaces(db_core))
+
+        await self._remove_openvpn_inbounds(db, [db_core])
 
         await remove_core_config(db, db_core)
         await core_manager.remove_core(db_core.id)
@@ -251,6 +365,39 @@ class CoreOperation(BaseOperation):
         if was_wg:
             await self._reconcile_wireguard(db)
         await self._refresh_hosts_from_db(db)
+
+    async def _remove_openvpn_inbounds(self, db: AsyncSession, cores: list[CoreConfig]) -> None:
+        """Take OpenVPN cores' inbounds and hosts out with them.
+
+        An OpenVPN instance is one server, so its tag is an inbound nothing else made. Left behind, the
+        inbound and its hosts have no core to serve them and there is no API to remove them. A tag another
+        core also declares is shared and stays. The group links go too, so no group keeps a dangling tag;
+        the groups and their users are not this request's to delete. All of it is in the delete's own commit.
+        """
+        openvpn = [core for core in cores if core.type == CoreType.openvpn]
+        if not openvpn:
+            return
+        removed_ids = {core.id for core in cores}
+        own_tags = openvpn_core_tags(openvpn)
+        other_tags = {
+            tag
+            for core_id, core in (await core_manager.get_cores()).items()
+            if core_id not in removed_ids
+            for tag in core.inbounds
+        }
+        doomed = own_tags - other_tags
+
+        if not doomed:
+            return
+        host_ids = (await db.execute(select(ProxyHost.id).where(ProxyHost.inbound_tag.in_(doomed)))).scalars().all()
+        inbound_ids = (await db.execute(select(ProxyInbound.id).where(ProxyInbound.tag.in_(doomed)))).scalars().all()
+        if host_ids:
+            await db.execute(delete(ProxyHost).where(ProxyHost.id.in_(host_ids)))
+        if inbound_ids:
+            await db.execute(
+                delete(inbounds_groups_association).where(inbounds_groups_association.c.inbound_id.in_(inbound_ids))
+            )
+            await db.execute(delete(ProxyInbound).where(ProxyInbound.id.in_(inbound_ids)))
 
     async def bulk_remove_cores(
         self, db: AsyncSession, bulk_cores: BulkCoreSelection, admin: AdminDetails
@@ -271,6 +418,8 @@ class CoreOperation(BaseOperation):
         core_ids = [c.id for c in db_cores_list]
         core_names = [c.name for c in db_cores_list]
         any_wg = any(wg_core_interfaces(c) for c in db_cores_list)
+
+        await self._remove_openvpn_inbounds(db, db_cores_list)
 
         # Batch delete using CRUD function
         await remove_cores(db, core_ids)

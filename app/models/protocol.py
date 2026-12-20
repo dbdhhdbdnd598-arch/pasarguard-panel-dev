@@ -10,6 +10,7 @@ class ProxyProtocol(IntEnum):
     hysteria = 6
     masque = 7
     mtproto = 8
+    openvpn = 9
 
     @classmethod
     def from_value(cls, value: str) -> ProxyProtocol | None:

@@ -50,7 +50,7 @@ from app.db.models import (
     inbounds_groups_association,
     users_groups_association,
 )
-from app.models.proxy import MtprotoSettings, ProxyTable
+from app.models.proxy import MtprotoSettings, OpenVPNSettings, ProxyTable
 from app.models.stats import (
     Period,
     UserCountMetric,
@@ -1529,6 +1529,12 @@ def build_revoked_proxy_settings(db_user: User) -> dict:
     if isinstance(mtproto, dict):
         proxy_settings.mtproto = MtprotoSettings.model_validate(
             {key: mtproto[key] for key in ("user_ad_tag", "max_tcp_conns", "max_unique_ips") if key in mtproto}
+        )
+    # The same for OpenVPN: the password is rotated by the write path, the session limit is the admin's setting.
+    openvpn = db_user.proxy_settings.get("openvpn")
+    if isinstance(openvpn, dict):
+        proxy_settings.openvpn = OpenVPNSettings.model_validate(
+            {"max_concurrent_connections": openvpn.get("max_concurrent_connections", 0)}
         )
     return proxy_settings.dict()
 

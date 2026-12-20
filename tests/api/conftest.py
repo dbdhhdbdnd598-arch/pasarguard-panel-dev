@@ -3,8 +3,20 @@ from unittest.mock import AsyncMock, MagicMock
 import aiocache
 import pytest
 from aiorwlock import RWLock
+from fastapi import status
 
 from app.db.models import Settings
+from app.subscription.config_cache import clear_sub_config_cache
+from tests.api.helpers import (
+    auth_headers,
+    create_core,
+    create_group,
+    create_user,
+    delete_core,
+    delete_group,
+    delete_user,
+    unique_name,
+)
 
 from . import GetTestDB, TestSession, client
 
@@ -29,6 +41,9 @@ def mock_db_session(monkeypatch: pytest.MonkeyPatch):
     # get_secret_key is cached, so through the app engine it would leave a pooled
     # connection on a TestClient loop that is closed after the request.
     monkeypatch.setattr("app.utils.jwt.GetDB", GetTestDB)
+    # The per-core profiles are named after the cores, which share.py reads from the database.
+    monkeypatch.setattr("app.subscription.share.GetDB", GetTestDB)
+    monkeypatch.setattr("app.utils.openvpn.GetDB", GetTestDB)
     return db_session
 
 
@@ -490,3 +505,154 @@ def disable_cache():
     yield
     for getter in getters:
         getter.clear()
+
+
+# --- OpenVPN: a user with OpenVPN access, for the subscription tests ---
+
+
+@pytest.fixture
+def openvpn_tcp_setup(access_token, disable_cache):
+    """A core with a udp and a tcp instance, one host each, and a user who may use both."""
+    headers = auth_headers(access_token)
+    clear_sub_config_cache()
+    core = _openvpn_core_with_tcp(access_token)
+    hosts = []
+    for tag, port in (("ovpn-udp", 1194), ("ovpn-tcp", 443)):
+        response = client.post(
+            "/api/host",
+            headers=headers,
+            json={
+                "remark": unique_name(f"ovpn_host_{tag}"),
+                "address": ["vpn.example.net"],
+                "port": port,
+                "inbound_tag": tag,
+                "priority": 1,
+            },
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.text
+        hosts.append(response.json())
+    group = create_group(access_token, inbound_tags=["ovpn-udp", "ovpn-tcp"])
+    user = create_user(access_token, group_ids=[group["id"]])
+    try:
+        yield user, group
+    finally:
+        clear_sub_config_cache()
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        for host in hosts:
+            client.delete(f"/api/host/{host['id']}", headers=headers)
+        delete_core(access_token, core["id"])
+
+
+@pytest.fixture
+def tcp_only_setup(access_token, disable_cache):
+    """A core with only a tcp OpenVPN instance, and a user who may use it."""
+    headers = auth_headers(access_token)
+    clear_sub_config_cache()
+    core = create_core(
+        access_token,
+        name=unique_name("openvpn"),
+        config={
+            "instances": [{"tag": "ovpn-tcp", "protocol": "tcp", "port": 443, "network": "10.9.0.0/24"}],
+            "pki": "generate",
+        },
+        type="openvpn",
+    )
+    response = client.post(
+        "/api/host",
+        headers=headers,
+        json={
+            "remark": unique_name("ovpn_host_tcp"),
+            "address": ["vpn.example.net"],
+            "port": 443,
+            "inbound_tag": "ovpn-tcp",
+            "priority": 1,
+        },
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    host = response.json()
+    group = create_group(access_token, inbound_tags=["ovpn-tcp"])
+    user = create_user(access_token, group_ids=[group["id"]])
+    try:
+        yield user, group
+    finally:
+        clear_sub_config_cache()
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        client.delete(f"/api/host/{host['id']}", headers=headers)
+        delete_core(access_token, core["id"])
+
+
+def _openvpn_core_with_tcp(access_token: str) -> dict:
+    return create_core(
+        access_token,
+        name=unique_name("openvpn"),
+        config={
+            "instances": [
+                {"tag": "ovpn-udp", "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"},
+                {"tag": "ovpn-tcp", "protocol": "tcp", "port": 443, "network": "10.9.0.0/24"},
+            ],
+            "pki": "generate",
+        },
+        type="openvpn",
+    )
+
+
+# --- OpenVPN: two cores a user can both reach, for the per-core tests ---
+
+
+def _openvpn_core(access_token: str, name: str, instances: list[dict]) -> dict:
+    return create_core(access_token, name=name, config={"instances": instances, "pki": "generate"}, type="openvpn")
+
+
+def _openvpn_host(access_token: str, tag: str, port: int, address: str) -> dict:
+    response = client.post(
+        "/api/host/",
+        headers=auth_headers(access_token),
+        json={
+            "remark": unique_name(f"host_{tag}"),
+            "address": [address],
+            "port": port,
+            "inbound_tag": tag,
+            "priority": 1,
+        },
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    return response.json()
+
+
+@pytest.fixture
+def two_cores(access_token):
+    """Core A (one udp and one tcp instance, one PKI) and Core B (one udp instance, its own PKI); the user reaches
+    all three hosts."""
+    clear_sub_config_cache()
+    # Inbound tags are the panel's keys across cores (a shared tag resolves to one core), so each is unique here.
+    tags = {name: unique_name(f"ovpn-{name}") for name in ("udp-a", "tcp-a", "udp-b")}
+    core_a = _openvpn_core(
+        access_token,
+        "Core A",
+        [
+            {"tag": tags["udp-a"], "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"},
+            {"tag": tags["tcp-a"], "protocol": "tcp", "port": 443, "network": "10.8.1.0/24"},
+        ],
+    )
+    core_b = _openvpn_core(
+        access_token, "Core B", [{"tag": tags["udp-b"], "protocol": "udp", "port": 1195, "network": "10.9.0.0/24"}]
+    )
+    hosts = [
+        _openvpn_host(access_token, tags["udp-a"], 1194, "198.51.100.7"),
+        _openvpn_host(access_token, tags["tcp-a"], 443, "198.51.100.8"),
+        _openvpn_host(access_token, tags["udp-b"], 1195, "203.0.113.9"),
+    ]
+    group = create_group(access_token, inbound_tags=list(tags.values()))
+    user = create_user(access_token, group_ids=[group["id"]])
+    try:
+        yield {"user": user, "group": group, "core_a": core_a, "core_b": core_b, "tags": tags}
+    finally:
+        clear_sub_config_cache()
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        for host in hosts:
+            client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
+        delete_core(access_token, core_a["id"])
+        delete_core(access_token, core_b["id"])

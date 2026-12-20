@@ -42,6 +42,8 @@ export default function CoresIndexPage() {
           ...coreToDuplicate,
           id: undefined,
           name: `${coreToDuplicate.name} (Copy)`,
+          // The panel makes a copy's PKI; a stored one is never accepted from a request.
+          ...(coreToDuplicate.type === 'openvpn' ? { config: { ...coreToDuplicate.config, pki: 'generate' } } : {}),
         }
 
         createCoreMutation.mutateAsync(

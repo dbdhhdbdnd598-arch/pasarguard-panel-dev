@@ -33,13 +33,14 @@ describe('node TLS verification', () => {
 describe('node connection string preview', () => {
   it('shows the endpoint and fingerprint, never the API key', async () => {
     // the connection strings published with PasarGuard's own tests for this format
-    const { default: fixtures } = (await import('../../../../../tests/node-connections.json')) as [string, string, number, string][]
-    for (const [address, protocol, maintenance, value] of fixtures) {
-      expect(previewConnection(String(value))).toEqual({
-        address: String(address),
-        protocol: String(protocol),
+    type Fixture = [address: string, protocol: string, maintenance: number, value: string]
+    const { default: fixtures } = await import('../../../../../tests/node-connections.json')
+    for (const [address, protocol, maintenance, value] of fixtures as Fixture[]) {
+      expect(previewConnection(value)).toEqual({
+        address,
+        protocol: protocol as 'grpc' | 'rest',
         port: 62050,
-        maintenance: Number(maintenance),
+        maintenance,
         fingerprint: '101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f',
       })
     }

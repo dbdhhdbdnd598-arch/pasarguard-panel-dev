@@ -405,7 +405,9 @@
         "outline": "Outline",
         "outlineDescription": "Формат конфигурации Outline VPN",
         "wireguard": "WireGuard",
-        "wireguardDescription": "Формат конфигурации WireGuard"
+        "wireguardDescription": "Формат конфигурации WireGuard",
+        "openvpn": "OpenVPN",
+        "openvpnDescription": "Профиль .ovpn, который приложение OpenVPN получает по ссылке подписки"
       },
       "configFormats": {
         "links": "Ссылки",
@@ -416,6 +418,7 @@
         "clash": "Clash",
         "clash_meta": "Clash Meta",
         "outline": "Outline",
+        "openvpn": "OpenVPN",
         "block": "Блок"
       },
       "applications": {
@@ -2185,6 +2188,9 @@
       "fakeTlsDomain": "Домен Fake TLS",
       "fakeTlsDomainHelp": "Должен быть одним из доменов Fake TLS ядра. Оставьте пустым, чтобы использовать основной домен ядра.",
       "webAddressHelp": "Каждый адрес должен быть одним из доменов WEB vhost ядра. Ссылки WEB всегда используют порт 443, поэтому порт не учитывается."
+    },
+    "openvpn": {
+      "hint": "Клиенты OpenVPN подключаются прямо к этому адресу и порту. Используется сертификат ядра, поэтому SNI, путь и настройки безопасности не применяются."
     }
   },
   "enable": "Включить",
@@ -3857,6 +3863,79 @@
       "other": "Другое",
       "sniLabel": "SNI",
       "sniDiscovered": "обнаружено по IP"
+    },
+    "openvpn": {
+      "tab": {
+        "servers": "Серверы",
+        "pki": "PKI"
+      },
+      "sectionDesc": {
+        "servers": "Один сервер OpenVPN на порт и сеть клиентов. Хосты и группы ссылаются на сервер по имени.",
+        "pki": "Сертификаты, по которым клиенты проверяют сервер. Панель создаёт их; ключ сервера никогда не покидает панель."
+      },
+      "instance": {
+        "title": "Сервер {{number}}",
+        "remove": "Удалить сервер",
+        "add": "Добавить сервер",
+        "maxReached": "Ядро допускает не более 16 серверов."
+      },
+      "field": {
+        "tag": "Имя (тег)",
+        "tagHint": "Хосты и группы ссылаются на него.",
+        "protocol": "Протокол",
+        "port": "Порт",
+        "network": "Сеть клиентов",
+        "networkHint": "Клиенты получают адреса из этой сети. Она не должна пересекаться с другим сервером.",
+        "cipher": "Шифр",
+        "auth": "Хеш",
+        "keepalive": "Keepalive",
+        "keepaliveHint": "Пинг каждые N секунд, переподключение через M.",
+        "tunMtu": "MTU туннеля",
+        "tunMtuHint": "0: значение по умолчанию OpenVPN.",
+        "maxClients": "Лимит подключений по умолчанию",
+        "maxClientsHint": "Одновременных сессий на пользователя на этом сервере. 0: без лимита; лимит пользователя имеет приоритет.",
+        "dnsServers": "DNS-серверы",
+        "dnsServersHint": "Передаются клиентам. Через запятую; пусто: DNS клиента.",
+        "redirectGateway": "Весь трафик через VPN",
+        "redirectGatewayHint": "Клиенты отправляют весь трафик через этот сервер. Выключено: доступна только сеть VPN."
+      },
+      "protocol": {
+        "udp": "UDP (рекомендуется)",
+        "tcp": "TCP"
+      },
+      "fixIssues": "Исправьте выделенные поля перед сохранением.",
+      "issue": {
+        "instances": "Добавьте хотя бы один сервер.",
+        "tag": "От 1 до 64 букв, цифр, точки, подчёркивания или дефиса; уникально в этом ядре.",
+        "port": "Целое число от 1 до 65535.",
+        "network": "Сеть IPv4 вида 10.8.0.0/24 с префиксом от /24 до /30, не пересекающаяся с другим сервером.",
+        "keepalive": "Два целых числа в секундах, второе не меньше первого.",
+        "maxClients": "Целое число от 0 до 4294967295.",
+        "dnsServers": "IP-адреса через запятую или пусто.",
+        "tunMtu": "0 по умолчанию, или целое число от 576 до 9000."
+      },
+      "pki": {
+        "titleNew": "PKI создаётся при создании ядра",
+        "titleReady": "PKI готов",
+        "titleMissing": "Нет PKI",
+        "caReference": "УЦ {{reference}}",
+        "generate": "Создать PKI",
+        "rotate": "Заменить PKI",
+        "rotated": "Создана новая PKI.",
+        "rotateFailed": "Не удалось создать новую PKI.",
+        "desc": "Панель создаёт центр сертификации, сертификат сервера и ключ tls-crypt. Клиенты проверяют сервер по центру сертификации; ключ сервера никогда не покидает панель.",
+        "rotateHint": "После замены клиенты должны доверять новому центру сертификации, поэтому каждый уже скачанный .ovpn перестанет работать, пока пользователь заново не получит подписку.",
+        "contents": "Что получают клиенты",
+        "caCert": "Сертификат центра сертификации (CA)",
+        "serverCert": "Сертификат сервера",
+        "tlsCryptKey": "Ключ tls-crypt",
+        "confirmTitle": "Создать новую PKI?",
+        "confirmDescription": "Каждый уже скачанный .ovpn перестанет работать, пока пользователь заново не получит подписку. Активные подключения панель не разрывает; они завершатся при следующем переподключении.",
+        "confirmAction": "Создать новую PKI"
+      },
+      "switchKindTitle": "Изменить тип ядра?",
+      "switchKindDescription": "Настройки OpenVPN будут отброшены. Имя ядра сохранится.",
+      "switchKindConfirm": "Отбросить и изменить тип"
     }
   },
   "settings.cores.title": "Ядра",
@@ -3940,7 +4019,17 @@
     "editError": "Не удалось обновить пользователя «{{name}}»",
     "createError": "Не удалось создать пользователя «{{name}}»",
     "selectStatus": "Выберите статус",
-    "selectedTemplates": "Выбрано шаблонов: {{count}}"
+    "selectedTemplates": "Выбрано шаблонов: {{count}}",
+    "proxySettings.openvpnHint": "Имя пользователя OpenVPN совпадает с именем пользователя в панели. Показан текущий пароль: оставьте поле пустым, чтобы сохранить его, или создайте новый. Имя длиннее 64 символов не получает доступ к OpenVPN, пока не будет сокращено.",
+    "proxySettings.openvpnPassword": "Пароль OpenVPN",
+    "proxySettings.openvpnPasswordPlaceholder": "Пусто: сохранить текущий пароль",
+    "proxySettings.openvpnPasswordPlaceholderNew": "Пусто: создать при сохранении",
+    "proxySettings.openvpnPasswordInvalid": "Пароль должен быть одной строкой не длиннее 256 символов",
+    "proxySettings.generateOpenVpnPassword": "Создать пароль OpenVPN",
+    "proxySettings.openvpnGenerated": "Создан новый пароль OpenVPN",
+    "proxySettings.openvpnMaxConnections": "Максимум подключений OpenVPN",
+    "proxySettings.openvpnLimitInvalid": "Должно быть целым числом от 0 до 4294967295",
+    "proxySettings.openvpnLimitHint": "Сколько устройств этот пользователь может подключить одновременно. 0: по умолчанию сервера, без лимита."
   },
   "userSettings": {
     "subscriptionUrlCopied": "URL подписки скопирован в буфер обмена"
@@ -4088,7 +4177,15 @@
     "activeNextPlanTitle": "Активировать следующий план пользователя",
     "activeNextPlanPrompt": "Вы уверены, что хотите активировать следующий план для «{{name}}»?",
     "activeNextPlanSubmit": "Активировать следующий план",
-    "downloadStarted": "Загрузка началась"
+    "downloadStarted": "Загрузка началась",
+    "copyOpenVpnLink": "Скопировать ссылку OpenVPN",
+    "openVpnDownloadCore": "Скачать {{core}} (.ovpn)",
+    "openVpnCopyCore": "Скопировать ссылку: {{core}}",
+    "openVpnQrCore": "QR-код: {{core}}",
+    "openVpnDownloadAll": "Скачать всё (.zip)",
+    "openVpnCopyAll": "Скопировать ссылку: все серверы (.zip)",
+    "openVpnQrAll": "QR-код: все серверы (.zip)",
+    "openVpnLinkCopied": "Ссылка OpenVPN скопирована в буфер обмена"
   },
   "setOwnerModal": {
     "title": "Назначить владельца",

@@ -6,7 +6,8 @@ import UsageModal from '@/features/users/dialogs/usage-modal.lazy'
 import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { UserHwidsModal } from '@/features/users/dialogs/user-hwids-modal'
 import { UserSubscriptionClientsModal } from '@/features/users/dialogs/user-subscription-clients-modal'
-import { MTPROTO_LIMIT_MAX, type UseEditFormValues, type UseFormValues, mtprotoSettingsSchema, userCreateObjectSchema, userCreateSchema, userEditObjectSchema, userEditSchema } from '@/features/users/forms/user-form'
+import { MTPROTO_LIMIT_MAX, type UseEditFormValues, type UseFormValues, mtprotoSettingsSchema, openVpnSettingsSchema, userCreateObjectSchema, userCreateSchema, userEditObjectSchema, userEditSchema } from '@/features/users/forms/user-form'
+import { groupReachesOpenVpn } from '@/features/core-editor/kit/openvpn-config'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { PasswordInput } from '@/components/ui/password-input'
 import { LoaderButton } from '@/components/ui/loader-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -32,6 +34,8 @@ import {
   setUserDisabledById,
   useCreateUser,
   useCreateUserFromTemplate,
+  useGetAllCores,
+  useGetAllGroups,
   useGetGroupsSimple,
   useGetUserTemplatesSimple,
   useModifyUserById,
@@ -69,7 +73,7 @@ import {
   UserRoundPlus,
 } from 'lucide-react'
 import React, { useEffect, useState } from 'react'
-import { UseFormReturn } from 'react-hook-form'
+import { UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
@@ -527,6 +531,16 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
     form.setValue('next_plan', undefined, { shouldDirty: false, shouldValidate: false })
     setNextPlanManuallyDisabled(false)
   }, [canUseNextPlan, form, nextPlanEnabled])
+
+  const { data: allGroups } = useGetAllGroups(undefined, {
+    query: { staleTime: 5 * 60 * 1000, gcTime: 10 * 60 * 1000, enabled: isDialogOpen },
+  })
+  const { data: allCores } = useGetAllCores(undefined, {
+    query: { staleTime: 5 * 60 * 1000, gcTime: 10 * 60 * 1000, enabled: isDialogOpen },
+  })
+  // useWatch, not form.watch: the block must appear the moment a group is ticked.
+  const selectedGroupIds = useWatch({ control: form.control, name: 'group_ids' }) ?? []
+  const reachesOpenVpn = React.useMemo(() => groupReachesOpenVpn(allGroups?.groups, selectedGroupIds, allCores?.cores), [allGroups?.groups, allCores?.cores, selectedGroupIds])
 
   // Prefetch lightweight groups while modal is open so the Groups tab can render immediately.
   useGetGroupsSimple(
@@ -1274,6 +1288,14 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
     form.trigger('proxy_settings.mtproto.secret')
     handleFieldChange('proxy_settings.mtproto.secret', secret)
     toast.success(t('userDialog.proxySettings.mtprotoGenerated', { defaultValue: 'MTProto secret generated' }))
+  }, [form, handleFieldChange, t])
+
+  const generateOpenVpnPassword = React.useCallback(() => {
+    const password = generatePassword()
+    form.setValue('proxy_settings.openvpn.password', password, { shouldDirty: true, shouldValidate: true })
+    form.trigger('proxy_settings.openvpn.password')
+    handleFieldChange('proxy_settings.openvpn.password', password)
+    toast.success(t('userDialog.proxySettings.openvpnGenerated', { defaultValue: 'A new OpenVPN password was generated' }))
   }, [form, handleFieldChange, t])
 
   const hasMeaningfulProxyValue = React.useCallback((value: unknown): boolean => {
@@ -2328,6 +2350,99 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                               defaultValue: "Empty uses the MTProto core's settings. Limits apply on each node separately.",
                             })}
                           </p>
+                          {/* OpenVPN: shown when a selected group reaches an OpenVPN server */}
+                          {reachesOpenVpn && (
+                            <>
+                              <p className="text-muted-foreground mb-2 text-xs">
+                                {t('userDialog.proxySettings.openvpnHint', {
+                                  defaultValue: "The OpenVPN username is this user's own username. The current password is shown: leave it empty to keep it, or generate a new one. A username longer than 64 characters gets no OpenVPN access until it is shortened.",
+                                })}
+                              </p>
+                              <FormField
+                                control={form.control}
+                                name="proxy_settings.openvpn.password"
+                                render={({ field }) => (
+                                  <FormItem className="mb-2">
+                                    <FormLabel>{t('userDialog.proxySettings.openvpnPassword', { defaultValue: 'OpenVPN password' })}</FormLabel>
+                                    <div dir="ltr" className={`flex items-center gap-2 ${dir === 'rtl' ? 'flex-row-reverse' : 'flex-row'}`}>
+                                      <FormControl>
+                                        <PasswordInput
+                                          {...field}
+                                          value={field.value ?? ''}
+                                          autoComplete="new-password"
+                                          placeholder={
+                                            editingUser
+                                              ? t('userDialog.proxySettings.openvpnPasswordPlaceholder', { defaultValue: 'Empty keeps the current password' })
+                                              : t('userDialog.proxySettings.openvpnPasswordPlaceholderNew', { defaultValue: 'Empty generates one on save' })
+                                          }
+                                          isError={!!openVpnSettingsSchema.shape.password.safeParse(field.value).error?.issues.length}
+                                          onChange={e => {
+                                            field.onChange(e)
+                                            form.trigger('proxy_settings.openvpn.password')
+                                            handleFieldChange('proxy_settings.openvpn.password', e.target.value)
+                                          }}
+                                        />
+                                      </FormControl>
+                                      <Button
+                                        size="icon"
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={generateOpenVpnPassword}
+                                        aria-label={t('userDialog.proxySettings.generateOpenVpnPassword', { defaultValue: 'Generate OpenVPN password' })}
+                                        title={t('userDialog.proxySettings.generateOpenVpnPassword', { defaultValue: 'Generate OpenVPN password' })}
+                                      >
+                                        <RefreshCcw className="h-3 w-3" />
+                                      </Button>
+                                    </div>
+                                    <FormMessage>
+                                      {openVpnSettingsSchema.shape.password.safeParse(field.value).error?.issues[0]?.message
+                                        ? t('userDialog.proxySettings.openvpnPasswordInvalid', { defaultValue: 'The password must be a single line of at most 256 characters' })
+                                        : undefined}
+                                    </FormMessage>
+                                  </FormItem>
+                                )}
+                              />
+                              <FormField
+                                control={form.control}
+                                name="proxy_settings.openvpn.max_concurrent_connections"
+                                render={({ field }) => {
+                                  const limitIssue = openVpnSettingsSchema.shape.max_concurrent_connections.safeParse(field.value).error?.issues[0]?.message
+                                  return (
+                                    <FormItem className="mb-2">
+                                      <FormLabel>{t('userDialog.proxySettings.openvpnMaxConnections', { defaultValue: 'OpenVPN max connections' })}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          dir="ltr"
+                                          type="number"
+                                          inputMode="numeric"
+                                          min={0}
+                                          max={MTPROTO_LIMIT_MAX}
+                                          name={field.name}
+                                          ref={field.ref}
+                                          onBlur={field.onBlur}
+                                          value={field.value ? field.value : ''}
+                                          placeholder={t('userDialog.proxySettings.mtprotoLimitPlaceholder', { defaultValue: "Core's default" })}
+                                          onChange={e => {
+                                            const raw = e.target.value.trim()
+                                            const next = raw === '' ? 0 : Number(raw)
+                                            field.onChange(next)
+                                            form.trigger('proxy_settings.openvpn.max_concurrent_connections')
+                                            handleFieldChange('proxy_settings.openvpn.max_concurrent_connections', next)
+                                          }}
+                                        />
+                                      </FormControl>
+                                      <FormMessage>{limitIssue && t(limitIssue, { defaultValue: 'Must be a whole number from 0 to 4294967295' })}</FormMessage>
+                                    </FormItem>
+                                  )
+                                }}
+                              />
+                              <p className="text-muted-foreground mb-2 text-xs">
+                                {t('userDialog.proxySettings.openvpnLimitHint', {
+                                  defaultValue: 'How many devices this user may connect at once. 0 uses the server default, which is unlimited.',
+                                })}
+                              </p>
+                            </>
+                          )}
                           <FormField
                             control={form.control}
                             name="proxy_settings.wireguard.private_key"

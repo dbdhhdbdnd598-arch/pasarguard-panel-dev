@@ -13,6 +13,7 @@ import { useXrayPersistValidationItems } from '@/features/core-editor/hooks/use-
 import { WireGuardCoreEditor } from '@/features/core-editor/components/wg/wireguard-core-editor'
 import { XrayCoreEditor } from '@/features/core-editor/components/xray/xray-core-editor'
 import { MtprotoCoreEditorPage } from '@/features/core-editor/routes/mtproto-core-editor-page'
+import { OpenVpnCoreEditorPage } from '@/features/core-editor/routes/openvpn-core-editor-page'
 import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapter'
 import { getWireGuardPersistConfig } from '@/features/core-editor/kit/wireguard-adapter'
 import { selectCoreEditorHasActualChanges } from '@/features/core-editor/kit/core-editor-change-state'
@@ -170,7 +171,10 @@ export default function CoreEditorPage() {
   })
 
   if (isNew) {
-    return searchParams.get('kind') === 'mtproto' ? <MtprotoCoreEditorPage coreId={null} /> : <StoreCoreEditorPage />
+    const kind = searchParams.get('kind')
+    if (kind === 'mtproto') return <MtprotoCoreEditorPage coreId={null} />
+    if (kind === 'openvpn') return <OpenVpnCoreEditorPage coreId={null} />
+    return <StoreCoreEditorPage />
   }
 
   if (validId && isLoading) {
@@ -182,6 +186,7 @@ export default function CoreEditorPage() {
   }
 
   if (validId && coreData?.type === 'mtproto') return <MtprotoCoreEditorPage coreId={numericId} />
+  if (validId && coreData?.type === 'openvpn') return <OpenVpnCoreEditorPage coreId={numericId} />
 
   return <StoreCoreEditorPage />
 }
@@ -457,12 +462,12 @@ function StoreCoreEditorPage() {
                   setSearchParams(
                     prev => {
                       const p = new URLSearchParams(prev)
-                      if (value === 'mtproto') p.set('kind', 'mtproto')
+                      if (value === 'mtproto' || value === 'openvpn') p.set('kind', value)
                       else if (nextKind === 'wg') p.set('kind', 'wg')
                       else p.delete('kind')
                       return p
                     },
-                    { replace: true, state: value === 'mtproto' ? { coreName } : undefined },
+                    { replace: true, state: value === 'mtproto' || value === 'openvpn' ? { coreName } : undefined },
                   )
                   return
                 }
@@ -476,6 +481,7 @@ function StoreCoreEditorPage() {
                 <SelectItem value="xray">Xray</SelectItem>
                 <SelectItem value="wg">WireGuard</SelectItem>
                 {isNew && <SelectItem value="mtproto">MTProto</SelectItem>}
+                {isNew && <SelectItem value="openvpn">OpenVPN</SelectItem>}
               </SelectContent>
             </Select>
           </div>

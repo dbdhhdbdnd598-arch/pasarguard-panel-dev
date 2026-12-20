@@ -1,6 +1,6 @@
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.db.models import CoreType
 
@@ -50,6 +50,18 @@ class CoreResponse(CoreBase):
     created_at: AwareDatetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("config")
+    def serialize_config(self, config: dict) -> dict:
+        # No endpoint returns a private key in any form. An OpenVPN core's stored config holds its server
+        # key sealed; the response leaves that one entry out and keeps everything else as it is stored.
+        if (
+            self.type != CoreType.openvpn
+            or not isinstance(config.get("pki"), dict)
+            or "server_key" not in config["pki"]
+        ):
+            return config
+        return {**config, "pki": {key: value for key, value in config["pki"].items() if key != "server_key"}}
 
 
 class CoreResponseList(BaseModel):

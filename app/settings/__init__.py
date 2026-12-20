@@ -46,8 +46,7 @@ async def subscription_settings() -> settings.Subscription:
     async with GetDB() as db:
         db_settings = await get_settings(db)
 
-    validated_settings = settings.Subscription.model_validate(db_settings.subscription)
-    return validated_settings
+    return settings.Subscription.model_validate(db_settings.subscription).with_default_rules()
 
 
 @single_flight_cached

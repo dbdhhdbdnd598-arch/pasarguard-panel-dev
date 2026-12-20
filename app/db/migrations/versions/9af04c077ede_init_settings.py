@@ -199,6 +199,9 @@ else:
 
 
 rules = [
+    # First, so no other rule can shadow it: an OpenVPN app that fetches the bare subscription link must get
+    # its .ovpn, never the v2ray subscription. The loader adds the same rule to settings stored before this.
+    {"pattern": r"(?i)openvpn", "target": "openvpn"},
     {
         "pattern": r"^(?:FlClashX?|Flowvy|[Cc]lash(?:-(?:[Vv]erge|nyanpasu)|X [Mm]eta|-?[Mm]eta)|[Kk]oala-[Cc]lash|[Mm](?:urge|ihomo)|prizrak-box|clash\.meta)",
         "target": "clash_meta",
@@ -229,6 +232,7 @@ manual_sub_request = {
     "clash": True,
     "clash_meta": True,
     "outline": True,
+    "openvpn": True,
 }
 
 subscription = {

@@ -270,9 +270,12 @@ async def sync_user(db_user: User) -> None:
     asyncio.create_task(_dispatch_user_update(proto_user))
 
 
+def _removal_payload(user: UserNotificationResponse) -> ProtoUser:
+    return _serialize_user_for_node(user.id, user.proxy_settings.dict())
+
+
 async def remove_user(user: UserNotificationResponse) -> None:
-    proto_user = _serialize_user_for_node(user.id, user.proxy_settings.dict())
-    asyncio.create_task(_dispatch_user_update(proto_user))
+    asyncio.create_task(_dispatch_user_update(_removal_payload(user)))
 
 
 async def remove_user_awaited(user: UserNotificationResponse) -> None:
@@ -282,8 +285,7 @@ async def remove_user_awaited(user: UserNotificationResponse) -> None:
     dispatch so callers can be sure the node update completed (or raised)
     before committing the corresponding database deletion.
     """
-    proto_user = _serialize_user_for_node(user.id, user.proxy_settings.dict())
-    await _dispatch_user_update(proto_user)
+    await _dispatch_user_update(_removal_payload(user))
 
 
 async def remove_users(users: list[User], *, await_dispatch: bool = False) -> None:
