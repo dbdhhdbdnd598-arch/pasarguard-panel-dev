@@ -296,9 +296,7 @@ async def _prepare_subscription_inbound_data(
             openvpn_ca_cert=inbound_config["ca_cert"],
             openvpn_tls_crypt_key=inbound_config["tls_crypt_key"],
             openvpn_core_id=inbound_config.get("core_id"),
-            openvpn_endpoints=(
-                [endpoint.model_dump() for endpoint in host.openvpn_endpoints] if host.openvpn_endpoints else None
-            ),
+            openvpn_overrides=host.openvpn_overrides.model_dump(exclude_none=True) if host.openvpn_overrides else None,
             priority=host.priority,
             status=list(host.status) if host.status else None,
             subscription_templates=host.subscription_templates.model_dump(exclude_none=True)
@@ -649,8 +647,8 @@ class HostManager:
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
     # v9: include host id in prepared subscription data for per-admin host personalization.
-    # v10: an OpenVPN host's endpoints are part of what it prepares to.
-    STATE_CACHE_KEY = "state_v10"
+    # v11: an OpenVPN host no longer prepares endpoints; every address is one remote.
+    STATE_CACHE_KEY = "state_v11"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):

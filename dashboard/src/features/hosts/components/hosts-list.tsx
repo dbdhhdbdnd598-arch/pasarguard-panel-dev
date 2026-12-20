@@ -362,7 +362,7 @@ export default function HostsList({
             dns: host.wireguard_overrides.dns ?? [],
           }
         : undefined,
-      openvpn_endpoints: host.openvpn_endpoints?.map(endpoint => ({ ...endpoint })) ?? undefined,
+      openvpn_overrides: host.openvpn_overrides ? { ...host.openvpn_overrides } : undefined,
     }
     form.reset(formData)
     setEditingHost(host)
@@ -403,11 +403,11 @@ export default function HostsList({
         transport_settings: host.transport_settings as any, // Type cast needed due to Output/Input mismatch
         http_headers: host.http_headers || {},
         wireguard_overrides: host.wireguard_overrides ?? undefined,
+        openvpn_overrides: host.openvpn_overrides ?? undefined,
         subscription_templates: host.subscription_templates ?? undefined,
         final_mask_settings: host.final_mask_settings ?? undefined,
         cipher_suites: host.cipher_suites ?? undefined,
-        openvpn_endpoints: host.openvpn_endpoints?.map(endpoint => ({ ...endpoint })) ?? undefined,
-      }
+        }
 
       await createHost(newHost)
 

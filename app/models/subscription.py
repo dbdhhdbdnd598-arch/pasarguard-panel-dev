@@ -302,9 +302,9 @@ class SubscriptionInboundData(BaseModel):
     openvpn_tls_crypt_key: str = Field("")
     # The core the instance belongs to: its servers share a PKI, so a profile is built per core.
     openvpn_core_id: int | None = Field(default=None)
-    # The host's own endpoints, {address, port, protocol}; None or empty means the host's address and port.
-    # Raw dicts: the host was validated when it was saved, and this travels through the NATS KV as JSON.
-    openvpn_endpoints: list[dict[str, Any]] | None = Field(default=None)
+    # The host's own client-side settings, {tun_mtu, mssfix, reneg_sec, ...}; None means OpenVPN's defaults.
+    # Raw dict: the host was validated when it was saved, and this travels through the NATS KV as JSON.
+    openvpn_overrides: dict[str, Any] | None = Field(default=None)
 
     # Flow (from inbound, user can override)
     inbound_flow: str = Field("")

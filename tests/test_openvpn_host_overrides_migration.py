@@ -1,4 +1,5 @@
-"""``hosts.openvpn_endpoints``: one nullable JSON column, added without touching a row.
+"""``hosts.openvpn_endpoints`` is dropped and ``hosts.openvpn_overrides`` added, in one revision: the separate
+endpoint list is gone, and in its place a host may hold the client's own settings, every one optional.
 
 SQLite runs for real here. A real MySQL is used when docker is on the machine (the migration CI job covers the
 other engines), so the upgrade, the downgrade and the second upgrade are all run against the server the
@@ -19,14 +20,15 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 
-ENDPOINTS_REVISION = "a4f1c8d2e6b0"
-PREVIOUS_HEAD = "7c1e4a9b3d02"
+DROP_REVISION = "df7a2e714abb"
+PREVIOUS_HEAD = "a4f1c8d2e6b0"
 COLUMN = "openvpn_endpoints"
+NEW_COLUMN = "openvpn_overrides"
 # A host as the previous head leaves it: (id, remark, address, port).
 HOSTS_BEFORE = [(1, "Netherlands", "198.51.100.1", 1194), (2, "Germany", "203.0.113.9", None)]
-ENDPOINTS = [{"address": "198.51.100.1", "port": 1194, "protocol": "udp"}]
+ENDPOINTS = [{"address": "198.51.100.1", "port": 1195, "protocol": "udp"}]
 MYSQL_IMAGE = "mysql:lts"
-MYSQL_CONTAINER = "pasarguard-openvpn-endpoints-migration-test"
+MYSQL_CONTAINER = "pasarguard-openvpn-host-overrides-migration-test"
 
 
 def _alembic_config(url: str | None = None) -> Config:
@@ -39,8 +41,8 @@ def _alembic_config(url: str | None = None) -> Config:
 
 
 def _migration():
-    path = next(Path("app/db/migrations/versions").glob(f"{ENDPOINTS_REVISION}_*.py"))
-    spec = importlib.util.spec_from_file_location("openvpn_endpoints_migration", path)
+    path = next(Path("app/db/migrations/versions").glob(f"{DROP_REVISION}_*.py"))
+    spec = importlib.util.spec_from_file_location("openvpn_host_overrides_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -62,41 +64,45 @@ def _offline_statements(url: str) -> list[str]:
 def test_the_revision_is_linear_on_top_of_the_previous_single_head():
     script = ScriptDirectory.from_config(_alembic_config())
 
-    assert script.get_heads() == [ENDPOINTS_REVISION]
-    assert script.get_revision(ENDPOINTS_REVISION).down_revision == PREVIOUS_HEAD
+    assert script.get_heads() == [DROP_REVISION]
+    assert script.get_revision(DROP_REVISION).down_revision == PREVIOUS_HEAD
 
 
 @pytest.mark.parametrize("url", ["mysql+pymysql://", "mysql+asyncmy://", "postgresql+psycopg://", "sqlite://"])
-def test_the_upgrade_is_only_an_add_column(url):
-    """Rendered offline, the upgrade is one ``ADD COLUMN``: no rewrite, no default, no rename, not NOT NULL.
-    A column without NOT NULL is nullable, which is the point: every existing host reads as "no endpoints"."""
-    statements = _offline_statements(url)
+def test_the_upgrade_is_a_drop_and_an_add_and_nothing_else(url):
+    """Rendered offline, the upgrade is one ``DROP COLUMN`` and one ``ADD COLUMN`` of a nullable JSON column:
+    no row is rewritten, nothing is NOT NULL, no default."""
+    statements = [s for s in _offline_statements(url) if s]
+    joined = " ; ".join(statements).upper()
 
-    assert len(statements) == 1, statements
-    ddl = statements[0].upper()
-    assert ddl.startswith("ALTER TABLE HOSTS ADD COLUMN"), ddl
-    assert f"ADD COLUMN {COLUMN.upper()} JSON" in ddl, ddl
-    for word in ("DROP", "RENAME", "DELETE", "UPDATE", "INSERT", "MODIFY", "ALTER COLUMN", "NOT NULL", "DEFAULT"):
-        assert word not in ddl, ddl
+    assert f"ALTER TABLE HOSTS DROP COLUMN {COLUMN.upper()}" in joined, statements
+    assert f"ALTER TABLE HOSTS ADD COLUMN {NEW_COLUMN.upper()} JSON" in joined, statements
+    assert "NOT NULL" not in joined and "DEFAULT" not in joined, statements
+    for word in ("RENAME", "DELETE", "UPDATE", "INSERT", "MODIFY", "ALTER COLUMN"):
+        assert word not in joined, statements
 
 
 # --- the real thing: upgrade, downgrade, upgrade ---
 
 
 def _stamp_previous_head(engine: sa.Engine) -> None:
-    """A database as the previous head of the chain leaves it: hosts in it, no endpoints column yet."""
+    """A database as the previous head of the chain leaves it: hosts in it, the endpoints column there."""
     with engine.begin() as conn:
         # Named bind parameters, so the same statements run on SQLite and on MySQL.
         conn.execute(
             sa.text(
                 "CREATE TABLE hosts ("
-                "id INTEGER PRIMARY KEY, remark VARCHAR(256) NOT NULL, address VARCHAR(256), port INTEGER)"
+                "id INTEGER PRIMARY KEY, remark VARCHAR(256) NOT NULL, address VARCHAR(256), port INTEGER, "
+                "openvpn_endpoints JSON)"
             )
         )
         for host_id, remark, address, port in HOSTS_BEFORE:
             conn.execute(
-                sa.text("INSERT INTO hosts (id, remark, address, port) VALUES (:id, :remark, :address, :port)"),
-                {"id": host_id, "remark": remark, "address": address, "port": port},
+                sa.text(
+                    "INSERT INTO hosts (id, remark, address, port, openvpn_endpoints) "
+                    "VALUES (:id, :remark, :address, :port, :endpoints)"
+                ),
+                {"id": host_id, "remark": remark, "address": address, "port": port, "endpoints": None},
             )
         conn.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         conn.execute(
@@ -122,47 +128,29 @@ def _query(engine: sa.Engine, statement) -> list[tuple]:
         return conn.execute(statement).all()
 
 
-def _hosts(engine: sa.Engine) -> list[tuple]:
-    rows = _query(engine, sa.text(f"SELECT id, remark, address, port, {COLUMN} FROM hosts ORDER BY id"))
-    # MySQL hands the JSON column back as text and SQLite as a decoded list; compare them the same way.
-    import json
-
-    normalised = []
-    for host_id, remark, address, port, endpoints in rows:
-        stored = json.loads(endpoints) if isinstance(endpoints, str) else endpoints
-        normalised.append((host_id, remark, address, port, stored))
-    return normalised
-
-
 def _exercise(engine: sa.Engine) -> None:
-    """Upgrade, downgrade, upgrade: the column comes and goes, and nothing else about a host moves."""
+    """Upgrade, downgrade, upgrade: the two columns come and go, and nothing else about a host moves."""
     _stamp_previous_head(engine)
     assert _query(engine, sa.text("SELECT version_num FROM alembic_version")) == [(PREVIOUS_HEAD,)]
+    assert COLUMN in _columns(engine) and NEW_COLUMN not in _columns(engine)
 
     _run(engine, "upgrade", "head")
 
-    assert _query(engine, sa.text("SELECT version_num FROM alembic_version")) == [(ENDPOINTS_REVISION,)]
-    assert _columns(engine).count(COLUMN) == 1
-    assert _hosts(engine) == [(*host, None) for host in HOSTS_BEFORE]
-
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE hosts SET openvpn_endpoints = :endpoints WHERE id = 1"),
-            {"endpoints": '[{"address": "198.51.100.1", "port": 1194, "protocol": "udp"}]'},
-        )
-    assert _hosts(engine) == [(*HOSTS_BEFORE[0], ENDPOINTS), (*HOSTS_BEFORE[1], None)]
+    assert _query(engine, sa.text("SELECT version_num FROM alembic_version")) == [(DROP_REVISION,)]
+    assert COLUMN not in _columns(engine) and _columns(engine).count(NEW_COLUMN) == 1
+    # Every host is still there, with its address and port, and reads as "no overrides".
+    assert _query(engine, sa.text("SELECT id, remark, address, port FROM hosts ORDER BY id")) == HOSTS_BEFORE
+    assert _query(engine, sa.text(f"SELECT {NEW_COLUMN} FROM hosts ORDER BY id")) == [(None,), (None,)]
 
     _run(engine, "downgrade", PREVIOUS_HEAD)
 
-    assert COLUMN not in _columns(engine)
-    # Only the column goes: the host is still there, and the panel before this release reads it as a host
-    # with no endpoints.
+    assert _columns(engine).count(COLUMN) == 1 and NEW_COLUMN not in _columns(engine)
     assert _query(engine, sa.text("SELECT id, remark, address, port FROM hosts ORDER BY id")) == HOSTS_BEFORE
 
     _run(engine, "upgrade", "head")
 
-    assert _columns(engine).count(COLUMN) == 1
-    assert _hosts(engine) == [(*host, None) for host in HOSTS_BEFORE]
+    assert COLUMN not in _columns(engine) and _columns(engine).count(NEW_COLUMN) == 1
+    assert _query(engine, sa.text("SELECT id, remark, address, port FROM hosts ORDER BY id")) == HOSTS_BEFORE
 
 
 def test_sqlite_upgrade_downgrade_upgrade(tmp_path: Path):
@@ -225,8 +213,6 @@ def _start_mysql() -> str:
         bound = subprocess.run(
             ["docker", "port", MYSQL_CONTAINER, "3306/tcp"], check=False, capture_output=True, text=True
         ).stdout.strip()
-        # The image starts a temporary server during init and then restarts the real one, so "ping" coming
-        # up once proves nothing; a query that lands over TCP does.
         if bound:
             host, port = bound.rsplit(":", 1)
             url = f"mysql+pymysql://root:x@{host}:{port}/pasarguard"

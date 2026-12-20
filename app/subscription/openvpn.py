@@ -88,12 +88,10 @@ def _check_remote(address, port, protocol: str) -> None:
 
 def host_remotes(inbound: SubscriptionInboundData, addresses="") -> list[tuple[str, int, str]]:
     """Every way to reach one OpenVPN host, as ``(address, port, protocol)`` in the order the client tries
-    them: the host's own way in first, then its endpoints in the order they were saved.
-
-    The host's own way in is every address of ``addresses`` on the host's port or its instance's listen
-    port, over the instance's transport, in sorted order. Never one address picked at random: a .ovpn holds
-    all of them and the OpenVPN client chooses. ``openvpn_endpoints`` are extra ways in, each with its own
-    port and transport, added beside it; an endpoint that repeats the host's own way in is written once.
+    them: every address of the host, on the host's port or its instance's listen port, over the
+    instance's transport, in sorted order. Never one address picked at random: a .ovpn holds all of them
+    and the OpenVPN client chooses. One host is one way in: one inbound, so one transport and one port;
+    what it may have several of is addresses.
 
     ``addresses`` is what the pipeline hands over with the host. For an OpenVPN host that is the list of
     all of them; a single string is a caller that resolved the host to one address, and then that one is
@@ -103,12 +101,7 @@ def host_remotes(inbound: SubscriptionInboundData, addresses="") -> list[tuple[s
     port = _single_port(inbound.port)
     if isinstance(addresses, str):
         addresses = [addresses]
-    remotes = [(address, port, inbound.network) for address in sorted(addresses)]
-    for endpoint in inbound.openvpn_endpoints or []:
-        remote = (endpoint["address"], endpoint["port"], endpoint["protocol"])
-        if remote not in remotes:
-            remotes.append(remote)
-    return remotes
+    return [(address, port, inbound.network) for address in sorted(addresses)]
 
 
 def _validate(remotes: list[tuple[str, int]], protocol: str) -> None:
@@ -124,11 +117,59 @@ def _validate(remotes: list[tuple[str, int]], protocol: str) -> None:
             raise ValueError("the OpenVPN host port must be an integer between 1 and 65535")
 
 
-def _client_lines(*, protocol: str, cipher: str, auth: str, tun_mtu: int) -> list[str]:
+# The host's overrides as (field, directive): a number written as "<directive> <n>", a flag as "<directive>".
+# Where OpenVPN 2.6 accepts each one was read off the binary, not the manual: these are refused with
+# "option 'x' cannot be used in this context ([CONNECTION-OPTIONS])" inside a <connection> block, so they
+# are the file's own, written once. The file's own are only written for a one-host file: two hosts in one
+# file could set them differently, and a value of one host must not govern the other's connection.
+_OPENVPN_FILE_NUMBERS = (
+    ("reneg_sec", "reneg-sec"),
+    ("ping_restart", "ping-restart"),
+)
+_OPENVPN_FILE_FLAGS = ("remote_random", "persist_tun", "persist_key", "route_nopull")
+
+# These are accepted inside a <connection> block, and outside one they are IGNORED as soon as the file
+# has a <connection> block ("Option 'connect-timeout' in [CMD-LINE] is ignored by previous <connection>
+# blocks"): they are per-connection, so each host's go into each of its own blocks.
+_OPENVPN_CONNECTION_NUMBERS = (
+    ("tun_mtu", "tun-mtu"),
+    ("mssfix", "mssfix"),
+    ("connect_retry", "connect-retry"),
+    ("connect_timeout", "connect-timeout"),
+)
+_OPENVPN_CONNECTION_FLAGS = ("float",)
+
+
+def _file_override_lines(overrides: dict | None) -> list[str]:
+    """The host's own settings that OpenVPN takes at the file level; nothing for a host that set none."""
+    if not overrides:
+        return []
+    lines = [f"{directive} {overrides[field]}" for field, directive in _OPENVPN_FILE_NUMBERS if overrides.get(field)]
+    lines += [field.replace("_", "-") for field in _OPENVPN_FILE_FLAGS if overrides.get(field) is True]
+    return lines
+
+
+def _connection_override_lines(overrides: dict | None) -> list[str]:
+    """The host's own settings that OpenVPN takes inside a <connection> block."""
+    if not overrides:
+        return []
+    lines = [
+        f"{directive} {overrides[field]}" for field, directive in _OPENVPN_CONNECTION_NUMBERS if overrides.get(field)
+    ]
+    lines += [field.replace("_", "-") for field in _OPENVPN_CONNECTION_FLAGS if overrides.get(field) is True]
+    return lines
+
+
+def _client_lines(
+    *, protocol: str, cipher: str, auth: str, tun_mtu: int, file_overrides: dict | None = None
+) -> list[str]:
     """The directives every profile starts with.
 
     Cipher, auth and tun MTU are written because the server does not push them and both ends must agree; DNS
-    and redirect-gateway are pushed by the server, so they are not repeated.
+    and redirect-gateway are pushed by the server, so they are not repeated. ``file_overrides`` are the host's
+    own settings that OpenVPN takes at the file level (see ``_file_override_lines``); the ones it takes per
+    connection are written into each <connection> block by ``_blocks``. A host's ``tun_mtu`` is the client's
+    MTU, so it is written there and takes the place of the server's.
     """
     # auth-nocache: the client asks for the credentials again rather than keeping them in memory.
     lines = [
@@ -141,8 +182,9 @@ def _client_lines(*, protocol: str, cipher: str, auth: str, tun_mtu: int) -> lis
         f"cipher {cipher}",
         f"auth {auth}",
     ]
-    if tun_mtu:
+    if tun_mtu and not (file_overrides or {}).get("tun_mtu"):
         lines.append(f"tun-mtu {tun_mtu}")
+    lines += _file_override_lines(file_overrides)
     lines.append("verb 3")
     return lines
 
@@ -235,10 +277,11 @@ def _blocks(remotes: list[Remote]) -> list[str]:
     _check_remotes(remotes)
     with_proto = len({protocol for _, _, protocol, _ in remotes}) > 1
     lines: list[str] = []
-    for address, port, protocol, _ in remotes:
+    for address, port, protocol, inbound in remotes:
         block = [f"remote {address} {port} {protocol}"]
         if with_proto:
             block.append(f"proto {protocol}")
+        block += _connection_override_lines(inbound.openvpn_overrides)
         lines += ["", "<connection>", *block, "</connection>"]
     return lines
 
@@ -259,11 +302,13 @@ def _transport_of(remotes: list[Remote]) -> str:
 def _profile(remotes: list[Remote], username: str, password: str) -> str:
     """One ``.ovpn`` with the credentials inline: the PKI first, then a <connection> block per remote."""
     inbound = _server(remotes)
+    hosts = {id(remote[3]) for remote in remotes}
     lines = _client_lines(
         protocol=_transport_of(remotes),
         cipher=inbound.openvpn_cipher,
         auth=inbound.openvpn_auth,
         tun_mtu=inbound.openvpn_tun_mtu,
+        file_overrides=inbound.openvpn_overrides if len(hosts) == 1 else None,
     )
     lines += _pem_blocks(inbound.openvpn_ca_cert, inbound.openvpn_tls_crypt_key)
     lines += _blocks(remotes)
@@ -306,11 +351,10 @@ def openvpn_profile(
 ) -> str:
     """The inline variant for one route: one ``.ovpn`` with the user's credentials in it, or nothing.
 
-    ``protocol`` is the route's transport, udp for the default and ``tcp`` for ``-tcp``. A simple host is in
-    the file when its instance speaks that transport, as it always was. A host with endpoints is in the file
-    through its endpoints of that transport, and a host with no endpoint of it is left out: the ``-tcp``
-    route never carries a udp remote. A route the user has no remote for, or a user without credentials,
-    yields ``""``, so the caller answers 404 rather than an empty file a VPN app would reject.
+    ``protocol`` is the route's transport, udp for the default and ``tcp`` for ``-tcp``. A host is in the
+    file when its inbound speaks that transport, with every one of its addresses as a remote: the
+    ``-tcp`` route never carries a udp remote. A route the user has no remote for, or a user without
+    credentials, yields ``""``, so the caller answers 404 rather than an empty file a VPN app would reject.
     """
     if protocol not in OPENVPN_TRANSPORTS:
         raise ValueError("an OpenVPN client config carries one transport, udp or tcp")
@@ -330,7 +374,7 @@ def openvpn_core_profiles(
 ) -> dict[str, str]:
     """One ``.ovpn`` per core the user can reach, or only the asked-for core's.
 
-    Each file holds every endpoint of every host of its core as a <connection> block, under the core's own
+    Each file holds every address of every host of its core as a <connection> block, under the core's own
     CA and tls-crypt key; a file that mixed cores would carry a CA OpenVPN rejects for the other cores'
     servers. Files are named ``openvpn-<core name>.ovpn`` (the name as a slug; ``openvpn`` when the core has
     no name), or ``<username>-openvpn-<core name>.ovpn`` with a username. A core the user cannot reach, or a
@@ -362,11 +406,10 @@ def openvpn_core_profiles(
 def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], settings: dict) -> dict[str, str]:
     """One ``.ovpn`` per OpenVPN host the user can reach, every core: the zip's contents.
 
-    Each file holds that host alone: its own way in and its endpoints, each as a <connection> block under
-    the PKI of the host's own core (a file never carries another core's CA), the credentials inline. Files
-    are named ``<username>-openvpn-<host>[-<udp|tcp>].ovpn``, the host being the user's host remark made a
-    slug, or the inbound's tag when the remark keeps nothing of a file name; the transport is in the name
-    of a simple host only, since a host with endpoints may use several. Hosts that would share a name are
+    Each file holds that host alone: every address of it as a <connection> block under the PKI of the
+    host's own core (a file never carries another core's CA), the credentials inline. Files are named
+    ``<username>-openvpn-<host>-<udp|tcp>.ovpn``, the host being the user's host remark made a slug, or
+    the inbound's tag when the remark keeps nothing of a file name. Hosts that would share a name are
     told apart by their inbound tag, then by their id, so no name depends on the order of the hosts and no
     two hosts ever share a file.
     """
@@ -389,17 +432,13 @@ def openvpn_server_profiles(remotes: list[tuple[str, SubscriptionInboundData]], 
     def stem_of(inbound: SubscriptionInboundData) -> str:
         return _FILE_SAFE.sub("-", (inbound.remark or "").lower()).strip("-.") or profile_file_stem(inbound.inbound_tag)
 
-    def transport_of(remotes_: list[Remote]) -> str | None:
-        """The one transport a simple host is reached over, or None for a host with endpoints: those are
-        named by the host alone, whatever transports its endpoints use."""
-        if remotes_[0][3].openvpn_endpoints:
-            return None
+    def transport_of(remotes_: list[Remote]) -> str:
+        """The one transport the host is reached over: one host is one inbound, so all of its remotes share it."""
         return remotes_[0][2]
 
-    # A file is named <user>-openvpn-<stem>[-<transport>].ovpn: the remark made a slug, the transport only
-    # for a simple host. A host with endpoints may use several, so it has no transport in its name.
+    # A file is named <user>-openvpn-<stem>-<transport>.ovpn: the remark made a slug, then the transport.
     stems = [stem_of(inbound) for inbound, _ in hosts]
-    suffixes = ["" if transport_of(remotes_) is None else f"-{transport_of(remotes_)}" for _, remotes_ in hosts]
+    suffixes = [f"-{transport_of(remotes_)}" for _, remotes_ in hosts]
 
     # Two hosts can share a remark, an inbound and even a transport, so a name that is already taken is
     # refined until it is free: first with the inbound tag, the way it has always been done, then with the
@@ -465,7 +504,7 @@ class OpenVPNConfiguration:
 
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
         """Add a host. ``address`` is what the pipeline resolved the host to for the other formats; an
-        OpenVPN host is reached through all of its endpoints or addresses, never that one."""
+        OpenVPN host is reached through all of its addresses, never that one."""
         if inbound.protocol != "openvpn":
             return
         if not inbound.openvpn_ca_cert or not inbound.openvpn_tls_crypt_key:
@@ -475,23 +514,17 @@ class OpenVPNConfiguration:
                 _check_remote(*remote)
         except ValueError, KeyError, TypeError, AttributeError:
             # One remote that cannot be written would make OpenVPN refuse the whole file; the other hosts
-            # are still served. Raised for a malformed endpoints entry as well as a bad address or port.
+            # are still served. Raised for a bad address, port or transport.
             return
         self.settings = settings
         self.remotes.append((address, inbound))
         self.proxy_remarks.append(remark)
 
     def _route_remotes(self) -> list[Remote]:
-        """What the default and ``-tcp`` routes hold.
-
-        A simple host is taken over the route's transport, exactly as before this release. A host with
-        endpoints is taken with all of them on the default route (a user importing from the URL or the bare
-        link gets every way to reach it at once), and with only its tcp endpoints on the ``-tcp`` route.
-        """
+        """What the default and ``-tcp`` routes hold: the hosts reached over the route's transport,
+        every address of each. One host is one inbound, so one transport; a host never sits on two routes."""
         remotes = _expand(self.remotes)
-        if self.protocol != "udp":
-            return [remote for remote in remotes if remote[2] == self.protocol]
-        return [remote for remote in remotes if remote[3].openvpn_endpoints or remote[2] == self.protocol]
+        return [remote for remote in remotes if remote[2] == self.protocol]
 
     def render(self, core_names: dict[int, str] | None = None) -> bytes:
         if not self.remotes or not (self.settings.get("username") and self.settings.get("password")):

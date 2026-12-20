@@ -1962,15 +1962,20 @@
     },
     "openvpn": {
       "hint": "OpenVPN 客户端直接连接此地址和端口。使用核心的服务器证书，因此 SNI、路径和安全设置不适用。",
-      "endpoints": {
-        "title": "接入点",
-        "hint": "可选。每一行是客户端可以尝试的另一个地址、端口和传输协议，全部放在同一个配置文件中。上方的“地址”和“端口”始终保留在配置文件中；各行是添加在它们旁边，而不是取代它们。此处的用途是为主机添加第二个端口或传输协议。",
-        "list": "OpenVPN 接入点",
-        "address": "地址",
-        "protocol": "传输协议",
-        "remove": "移除接入点",
-        "add": "添加接入点",
-        "cap": "一个主机最多可有 {{count}} 个接入点。"
+      "overrides": {
+        "title": "客户端覆盖",
+        "hint": "可选。留空则保持 OpenVPN 默认值。加密与认证等服务器设置来自核心。",
+        "tunMtu": "隧道 MTU",
+        "mssfix": "MSS 修正",
+        "renegSec": "密钥重协商（秒）",
+        "connectRetry": "重试间隔（秒）",
+        "connectTimeout": "连接超时（秒）",
+        "pingRestart": "Ping 重启（秒）",
+        "remoteRandom": "随机地址顺序",
+        "float": "允许客户端 IP 变化",
+        "persistTun": "重启时保留 tun 设备",
+        "persistKey": "重启时保留密钥",
+        "routeNopull": "忽略服务器推送的路由"
       }
     }
   },

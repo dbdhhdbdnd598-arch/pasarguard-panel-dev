@@ -960,32 +960,29 @@ export interface WireGuardHostOverrides {
   dns?: string[] | null;
 }
 
-export interface SubscriptionTemplates {
-  xray?: number | null;
+/**
+ * Optional per-host values of the client's own behaviour, written into the host's .ovpn.
+ *
+ * What the server runs stays on the inbound, because the file must agree with it: cipher, auth and the
+ * server's MTU. What a host may set is what only the client does. Every field is optional; an unset one
+ * writes nothing and the client keeps OpenVPN's default.
+ */
+export interface OpenVPNHostOverrides {
+  tun_mtu?: number | null;
+  mssfix?: number | null;
+  reneg_sec?: number | null;
+  connect_retry?: number | null;
+  connect_timeout?: number | null;
+  ping_restart?: number | null;
+  remote_random?: boolean;
+  float?: boolean;
+  persist_tun?: boolean;
+  persist_key?: boolean;
+  route_nopull?: boolean;
 }
 
-export type OpenVPNEndpointProtocol = typeof OpenVPNEndpointProtocol[keyof typeof OpenVPNEndpointProtocol];
-
-
-export const OpenVPNEndpointProtocol = {
-  udp: 'udp',
-  tcp: 'tcp',
-} as const;
-
-/**
- * One way to reach an OpenVPN host: its own address, port and transport.
- *
- * Every endpoint of a host becomes a <connection> block in the host's .ovpn, under the PKI of the host's
- * own core; the OpenVPN client tries them in order and fails over between them.
- */
-export interface OpenVPNEndpoint {
-  address: string;
-  /**
-     * @minimum 1
-     * @maximum 65535
-     */
-  port: number;
-  protocol: OpenVPNEndpointProtocol;
+export interface SubscriptionTemplates {
+  xray?: number | null;
 }
 
 export interface BaseHost {
@@ -1015,10 +1012,10 @@ export interface BaseHost {
   pinned_peer_cert_sha256?: string | null;
   verify_peer_cert_by_name?: string[] | null;
   wireguard_overrides?: WireGuardHostOverrides | null;
+  openvpn_overrides?: OpenVPNHostOverrides | null;
   subscription_templates?: SubscriptionTemplates | null;
   final_mask_settings?: BaseHostFinalMaskSettings;
   cipher_suites?: string | null;
-  openvpn_endpoints?: OpenVPNEndpoint[] | null;
 }
 
 export interface BaseNotificationEnable {
@@ -1677,10 +1674,10 @@ export interface CreateHost {
   pinned_peer_cert_sha256?: string | null;
   verify_peer_cert_by_name?: string[] | null;
   wireguard_overrides?: WireGuardHostOverrides | null;
+  openvpn_overrides?: OpenVPNHostOverrides | null;
   subscription_templates?: SubscriptionTemplates | null;
   final_mask_settings?: FinalMask | null;
   cipher_suites?: string | null;
-  openvpn_endpoints?: OpenVPNEndpoint[] | null;
 }
 
 export interface CreateUserFromTemplate {

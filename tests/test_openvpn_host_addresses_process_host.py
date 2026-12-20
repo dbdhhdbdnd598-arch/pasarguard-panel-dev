@@ -67,49 +67,35 @@ def test_an_openvpn_host_with_a_port_is_kept_as_the_one_port():
     assert copy.port == [1194]
 
 
-def test_an_openvpn_host_keeps_its_endpoints_untouched():
-    inbound = _inbound("openvpn", "udp")
-    inbound.openvpn_endpoints = [{"address": "198.51.100.1", "port": 1194, "protocol": "udp"}]
-
-    copy, _ = _process(inbound)
-
-    assert copy.openvpn_endpoints == inbound.openvpn_endpoints
-
-
 # --- the snapshot of prepared hosts that a multi-worker install keeps in NATS ---
 
 
-def test_a_snapshot_taken_before_endpoints_existed_is_not_served():
+def test_a_snapshot_taken_before_this_release_is_not_served():
     """A multi-worker install keeps its prepared hosts in NATS under a key named for the release's shape.
-    A snapshot written by the previous release holds hosts without ``openvpn_endpoints``; loaded as it is,
-    every host with endpoints would be served without them until it was edited again. The key is moved
-    whenever what an unchanged host prepares to changes, so such a snapshot is never found."""
+    A snapshot written by the previous release holds hosts that still carry ``openvpn_endpoints``; loaded
+    as it is, that key is ignored and harmless, but a host that had only endpoints would be served with no
+    remote of its own. The key is moved whenever what an unchanged host prepares to changes, so such a
+    snapshot is never found."""
     from app.core.hosts import HostManager
     from app.models.subscription import SubscriptionInboundData
 
-    assert HostManager.STATE_CACHE_KEY != "state_v9"
+    assert HostManager.STATE_CACHE_KEY not in ("state_v9", "state_v10")
 
-    # a snapshot written by the previous release: the same host, without the endpoints key
+    # a snapshot written by the previous release: the same host, with the endpoints key
     old_snapshot = json.loads(_inbound("openvpn", "udp").model_dump_json())
-    del old_snapshot["openvpn_endpoints"]
+    old_snapshot["openvpn_endpoints"] = [{"address": "198.51.100.1", "port": 1195, "protocol": "udp"}]
     host = SubscriptionInboundData.model_validate(old_snapshot)
-    assert host.openvpn_endpoints is None  # what the previous release's snapshot becomes when loaded
+    assert not hasattr(host, "openvpn_endpoints")  # the key of the old release is not read back
 
 
-def test_the_endpoints_survive_the_json_round_trip_through_the_snapshot():
-    import json
-
-    from app.models.subscription import SubscriptionInboundData
-
+def test_a_hosts_addresses_survive_the_json_round_trip_through_the_snapshot():
     inbound = _inbound("openvpn", "udp")
-    inbound.openvpn_endpoints = [
-        {"address": "198.51.100.1", "port": 1194, "protocol": "udp"},
-        {"address": "vpn.example.net", "port": 443, "protocol": "tcp"},
-    ]
+    inbound.port = [1194]
 
     restored = SubscriptionInboundData.model_validate(json.loads(inbound.model_dump_json()))
 
-    assert restored.openvpn_endpoints == inbound.openvpn_endpoints
+    assert list(restored.address) == list(inbound.address)
+    assert restored.port == [1194] and restored.network == "udp"
 
 
 def test_render_refuses_a_credential_that_would_break_the_config_like_the_public_functions_do():

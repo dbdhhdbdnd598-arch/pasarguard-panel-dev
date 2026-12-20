@@ -900,6 +900,57 @@ StoredWireGuardHostOverrides = Annotated[
 ]
 
 
+class OpenVPNHostOverrides(BaseModel):
+    """Optional per-host values of the client's own behaviour, written into the host's .ovpn.
+
+    What the server runs stays on the inbound, because the file must agree with it: cipher, auth and the
+    server's MTU. What a host may set is what only the client does. Every field is optional; an unset one
+    writes nothing and the client keeps OpenVPN's default.
+    """
+
+    # strict: a bool is an int in Python, so True would otherwise be saved as 1.
+    tun_mtu: int | None = Field(default=None, ge=576, le=65535, strict=True)
+    mssfix: int | None = Field(default=None, ge=576, le=65535, strict=True)
+    reneg_sec: int | None = Field(default=None, ge=0, le=86400, strict=True)
+    connect_retry: int | None = Field(default=None, ge=1, le=600, strict=True)
+    connect_timeout: int | None = Field(default=None, ge=1, le=3600, strict=True)
+    ping_restart: int | None = Field(default=None, ge=1, le=86400, strict=True)
+    # strict: "yes" and 1 would otherwise be read as True.
+    remote_random: bool = Field(default=False, strict=True)
+    float: bool = Field(default=False, strict=True)
+    persist_tun: bool = Field(default=False, strict=True)
+    persist_key: bool = Field(default=False, strict=True)
+    route_nopull: bool = Field(default=False, strict=True)
+
+    @field_validator(
+        "tun_mtu", "mssfix", "reneg_sec", "connect_retry", "connect_timeout", "ping_restart", mode="before"
+    )
+    @classmethod
+    def blank_to_none(cls, value):
+        """The dashboard sends an emptied number field as "" or None: both mean unset. ``0`` is a value
+        (it is refused by the bounds, as OpenVPN refuses it), never "unset"."""
+        if value is None or (isinstance(value, str) and value.strip() == ""):
+            return None
+        return value
+
+
+def _unset(value) -> bool:
+    """A field the admin left alone: None, an emptied input (""), or a flag left off. Compared by identity,
+    since ``0 == False`` in Python and 0 is a value here, not "unset"."""
+    return value is None or value is False or (isinstance(value, str) and value.strip() == "")
+
+
+def _empty_openvpn_overrides_is_none(value):
+    """An object whose every field is unset is the admin having cleared them all: the host keeps OpenVPN's
+    defaults, and nothing is stored for it."""
+    if isinstance(value, dict) and all(_unset(v) for v in value.values()):
+        return None
+    return value
+
+
+StoredOpenVPNHostOverrides = Annotated[OpenVPNHostOverrides | None, BeforeValidator(_empty_openvpn_overrides_is_none)]
+
+
 class SubscriptionTemplates(BaseModel):
     xray: int | None = Field(default=None, ge=1)
 
@@ -915,28 +966,6 @@ class SubscriptionTemplates(BaseModel):
 # not in this set could end the token early or start another directive, so it is refused when the host is
 # saved, not when the profile is rendered.
 OPENVPN_REMOTE_ADDRESS = re.compile(r"^[A-Za-z0-9.:_-]+$")
-# One host cannot grow a .ovpn without bound.
-MAX_OPENVPN_ENDPOINTS = 32
-
-
-class OpenVPNEndpoint(BaseModel):
-    """One way to reach an OpenVPN host: its own address, port and transport.
-
-    Every endpoint of a host becomes a <connection> block in the host's .ovpn, under the PKI of the host's
-    own core; the OpenVPN client tries them in order and fails over between them.
-    """
-
-    address: str
-    # strict: a bool is an int in Python, so True would otherwise be saved as port 1.
-    port: int = Field(ge=1, le=65535, strict=True)
-    protocol: Literal["udp", "tcp"]
-
-    @field_validator("address")
-    @classmethod
-    def one_bare_token(cls, value: str) -> str:
-        if not OPENVPN_REMOTE_ADDRESS.fullmatch(value):
-            raise ValueError("an OpenVPN endpoint address may only hold letters, digits, '.', ':', '_' and '-'")
-        return value
 
 
 class BaseHost(BaseModel):
@@ -966,11 +995,11 @@ class BaseHost(BaseModel):
     pinned_peer_cert_sha256: str | None = Field(default=None)
     verify_peer_cert_by_name: set[str] | None = Field(default_factory=set)
     wireguard_overrides: StoredWireGuardHostOverrides = Field(None)
+    # Only read for OpenVPN hosts; another protocol's host never looks at it.
+    openvpn_overrides: StoredOpenVPNHostOverrides = Field(None)
     subscription_templates: SubscriptionTemplates | None = Field(None)
     final_mask_settings: FinalMask | None = Field(None)
     cipher_suites: str | None = Field(None)
-    # Only read for OpenVPN hosts; another protocol's host never looks at it.
-    openvpn_endpoints: list[OpenVPNEndpoint] | None = Field(None)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -986,29 +1015,6 @@ class BaseHost(BaseModel):
         if value is not None and value.xray is None:
             return None
         return value
-
-    @field_validator("openvpn_endpoints", mode="before")
-    @classmethod
-    def no_openvpn_endpoints_is_none(cls, value):
-        """An empty list is the admin having removed every row: the host falls back to its address and port."""
-        return None if value in (None, "", [], ()) else value
-
-    @field_validator("openvpn_endpoints")
-    @classmethod
-    def unique_openvpn_endpoints(cls, value: list[OpenVPNEndpoint] | None):
-        if value is None:
-            return None
-        if len(value) > MAX_OPENVPN_ENDPOINTS:
-            raise ValueError(f"a host may hold at most {MAX_OPENVPN_ENDPOINTS} OpenVPN endpoints")
-        # The same remote twice would be two identical <connection> blocks; the first one is kept.
-        seen: set[tuple[str, int, str]] = set()
-        unique: list[OpenVPNEndpoint] = []
-        for endpoint in value:
-            key = (endpoint.address, endpoint.port, endpoint.protocol)
-            if key not in seen:
-                seen.add(key)
-                unique.append(endpoint)
-        return unique
 
     @field_serializer("final_mask_settings")
     def serialize_final_mask_settings(self, value: FinalMask | None) -> dict[str, Any] | None:

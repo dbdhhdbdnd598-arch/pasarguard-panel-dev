@@ -2000,15 +2000,20 @@
     },
     "openvpn": {
       "hint": "OpenVPN clients connect straight to this address and port. The server certificate is the core's, so no SNI, path or security settings apply.",
-      "endpoints": {
-        "title": "Endpoints",
-        "hint": "Optional. Each row is one more address, port and transport the client can try, all inside one profile. The Address and Port above always stay in the profile too: rows are added beside them, never instead of them, so this is how you give the host a second port or transport.",
-        "list": "OpenVPN endpoints",
-        "address": "Address",
-        "protocol": "Transport",
-        "remove": "Remove endpoint",
-        "add": "Add endpoint",
-        "cap": "A host can have at most {{count}} endpoints."
+      "overrides": {
+        "title": "Client overrides",
+        "hint": "Optional. Leave a field empty to keep OpenVPN defaults. Server settings such as cipher and auth come from the core.",
+        "tunMtu": "Tunnel MTU",
+        "mssfix": "MSS fix",
+        "renegSec": "Key renegotiation (s)",
+        "connectRetry": "Connect retry (s)",
+        "connectTimeout": "Connect timeout (s)",
+        "pingRestart": "Ping restart (s)",
+        "remoteRandom": "Randomize address order",
+        "float": "Allow client IP changes (float)",
+        "persistTun": "Keep tun device across restarts",
+        "persistKey": "Keep keys across restarts",
+        "routeNopull": "Ignore server-pushed routes"
       }
     }
   },

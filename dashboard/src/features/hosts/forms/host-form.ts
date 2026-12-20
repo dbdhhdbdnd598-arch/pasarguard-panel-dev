@@ -93,11 +93,23 @@ export interface HostFormValues {
     keepalive_seconds?: number
     dns?: string[]
   }
+  // An OpenVPN host only: the client's own settings, written into its .ovpn. Every field optional.
+  openvpn_overrides?: {
+    tun_mtu?: number | null
+    mssfix?: number | null
+    reneg_sec?: number | null
+    connect_retry?: number | null
+    connect_timeout?: number | null
+    ping_restart?: number | null
+    remote_random?: boolean
+    float?: boolean
+    persist_tun?: boolean
+    persist_key?: boolean
+    route_nopull?: boolean
+  }
   subscription_templates?: {
     xray?: number | null
   }
-  // An OpenVPN host only: each row is one way to reach the host, written as a <connection> block.
-  openvpn_endpoints?: OpenVpnEndpointFormValue[]
   transport_settings?: {
     masque_settings?: {
       remote_dns?: string[]
@@ -248,46 +260,6 @@ export function mapMasqueXmuxForForm(xmux: XMuxSettings | null | undefined) {
   }
 }
 export const mapXmuxForForm = mapMasqueXmuxForForm
-
-// An OpenVPN remote is written as one bare token "remote <address> <port> <proto>", so the address may hold
-// nothing that could end the token early or start another directive. The same rule the panel enforces.
-export const OPENVPN_ENDPOINT_ADDRESS = /^[A-Za-z0-9.:_-]+$/
-export const OPENVPN_MAX_ENDPOINTS = 32
-
-export interface OpenVpnEndpointFormValue {
-  address: string
-  port: number
-  protocol: 'udp' | 'tcp'
-}
-
-export const openVpnEndpointSchema = z.object({
-  address: z
-    .string()
-    .trim()
-    .min(1, 'Address is required')
-    .regex(OPENVPN_ENDPOINT_ADDRESS, 'Use letters, digits and . : _ - only'),
-  port: z
-    .number({ invalid_type_error: 'Port must be a number' })
-    .int('Port must be a whole number')
-    .min(1, 'Port must be between 1 and 65535')
-    .max(65535, 'Port must be between 1 and 65535'),
-  protocol: z.enum(['udp', 'tcp']),
-})
-
-const openVpnEndpointsField = z
-  .array(openVpnEndpointSchema)
-  .max(OPENVPN_MAX_ENDPOINTS, { message: `A host can have at most ${OPENVPN_MAX_ENDPOINTS} endpoints` })
-  .optional()
-
-/** What the form sends for the endpoints: rows trimmed, blank rows dropped, nothing when none are left. */
-export function normalizeOpenVpnEndpointsForApi(
-  endpoints: OpenVpnEndpointFormValue[] | undefined,
-): OpenVpnEndpointFormValue[] | undefined {
-  const rows = (endpoints ?? [])
-    .map(endpoint => ({ ...endpoint, address: endpoint.address.trim(), port: Number(endpoint.port) }))
-    .filter(endpoint => endpoint.address !== '')
-  return rows.length > 0 ? rows : undefined
-}
 
 const masqueXmuxRangeField = z
   .string()
@@ -631,6 +603,21 @@ export const HostFormSchema = z.object({
       dns: z.array(z.string()).optional(),
     })
     .optional(),
+  openvpn_overrides: z
+    .object({
+      tun_mtu: z.number().int().min(576).max(65535).nullish(),
+      mssfix: z.number().int().min(576).max(65535).nullish(),
+      reneg_sec: z.number().int().min(0).max(86400).nullish(),
+      connect_retry: z.number().int().min(1).max(600).nullish(),
+      connect_timeout: z.number().int().min(1).max(3600).nullish(),
+      ping_restart: z.number().int().min(1).max(86400).nullish(),
+      remote_random: z.boolean().optional(),
+      float: z.boolean().optional(),
+      persist_tun: z.boolean().optional(),
+      persist_key: z.boolean().optional(),
+      route_nopull: z.boolean().optional(),
+    })
+    .optional(),
   subscription_templates: z
     .object({
       xray: z.number().int().positive().nullable().optional(),
@@ -638,7 +625,6 @@ export const HostFormSchema = z.object({
     .optional(),
   final_mask_settings: z.custom<FinalMask>().optional(),
   cipher_suites: z.string().optional(),
-  openvpn_endpoints: openVpnEndpointsField,
 })
 
 export const hostFormDefaultValues: HostFormValues = {
