@@ -296,6 +296,9 @@ async def _prepare_subscription_inbound_data(
             openvpn_ca_cert=inbound_config["ca_cert"],
             openvpn_tls_crypt_key=inbound_config["tls_crypt_key"],
             openvpn_core_id=inbound_config.get("core_id"),
+            openvpn_endpoints=(
+                [endpoint.model_dump() for endpoint in host.openvpn_endpoints] if host.openvpn_endpoints else None
+            ),
             priority=host.priority,
             status=list(host.status) if host.status else None,
             subscription_templates=host.subscription_templates.model_dump(exclude_none=True)

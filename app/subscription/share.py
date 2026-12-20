@@ -396,12 +396,18 @@ async def process_host(
     req_host = req_host.replace("*", salt)
     req_host = _format_dynamic_value(req_host, format_variables) if req_host else ""
 
+    # An OpenVPN host is reached through all of its addresses and its port: the .ovpn holds every one of
+    # them as a <connection> block and the client picks. Picking one here is for the other formats, which
+    # spread a user's requests across a host's addresses.
+    keeps_every_address = inbound.protocol == "openvpn"
+
     address = ""
     if inbound.address:
-        address = random.choice(inbound.address).replace("*", salt)
+        addresses = [item.replace("*", salt) for item in inbound.address]
+        address = addresses if keeps_every_address else random.choice(addresses)
 
     # Select random port from list
-    port = random.choice(inbound.port) if inbound.port else 0
+    port = list(inbound.port) if keeps_every_address else (random.choice(inbound.port) if inbound.port else 0)
 
     # Select random Reality short ID if available
     if inbound.tls_config.reality_short_ids:
@@ -529,7 +535,9 @@ async def process_inbounds_and_tags(
         # Format remark and address with user variables
         remark = _format_dynamic_value(inbound_copy.remark, format_variables)
         formatted_address = _format_dynamic_value(inbound_copy.address, format_variables)
-        if has_markup_unsafe_chars(formatted_address):
+        # An OpenVPN host keeps every address (a list), each of which is a remote on its own line.
+        checked_addresses = formatted_address if isinstance(formatted_address, list) else [formatted_address]
+        if any(has_markup_unsafe_chars(candidate) for candidate in checked_addresses):
             # Never valid, and links print the address unencoded; covers hosts saved before
             # address validation existed and values that came in through a format variable.
             continue
