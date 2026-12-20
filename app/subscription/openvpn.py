@@ -2,6 +2,7 @@ import io
 import re
 import zipfile
 
+from app.models.host import OPENVPN_REMOTE_ADDRESS
 from app.models.subscription import SubscriptionInboundData
 
 # The two ways a client can receive the credentials. OpenVPN 2.4 and 2.5, which OpenWrt ships, refuse an inline
@@ -30,11 +31,6 @@ def profile_file_stem(core_name: str) -> str:
 def auth_file_for(config_name: str) -> str:
     """The credentials file a ``.ovpn`` points at: the same name, so the two travel together."""
     return config_name.removesuffix(".ovpn") + AUTH_FILE_SUFFIX
-
-
-# A remote is "remote <address> <port> <proto>", and the address is written as one bare token: no
-# whitespace, and nothing that could open a quote, start a comment or begin another directive.
-_REMOTE_ADDRESS = re.compile(r"^[A-Za-z0-9.:_-]+$")
 
 
 def _single_line(value, what: str) -> str:
@@ -87,7 +83,7 @@ def _validate(remotes: list[tuple[str, int]], protocol: str) -> None:
         raise ValueError("an OpenVPN client config needs at least one remote")
     for address, port in remotes:
         # The address is an admin's host value; anything that is not one bare token is refused.
-        if not _REMOTE_ADDRESS.fullmatch(address):
+        if not OPENVPN_REMOTE_ADDRESS.fullmatch(address):
             raise ValueError(f"the OpenVPN host address {address!r} is not a valid remote")
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError("the OpenVPN host port must be an integer between 1 and 65535")

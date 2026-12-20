@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from enum import Enum
 from ipaddress import ip_address, ip_network
@@ -910,6 +911,34 @@ class SubscriptionTemplates(BaseModel):
         return v
 
 
+# What an OpenVPN remote is written as: one bare token "remote <address> <port> <proto>". Anything that is
+# not in this set could end the token early or start another directive, so it is refused when the host is
+# saved, not when the profile is rendered.
+OPENVPN_REMOTE_ADDRESS = re.compile(r"^[A-Za-z0-9.:_-]+$")
+# One host cannot grow a .ovpn without bound.
+MAX_OPENVPN_ENDPOINTS = 32
+
+
+class OpenVPNEndpoint(BaseModel):
+    """One way to reach an OpenVPN host: its own address, port and transport.
+
+    Every endpoint of a host becomes a <connection> block in the host's .ovpn, under the PKI of the host's
+    own core; the OpenVPN client tries them in order and fails over between them.
+    """
+
+    address: str
+    # strict: a bool is an int in Python, so True would otherwise be saved as port 1.
+    port: int = Field(ge=1, le=65535, strict=True)
+    protocol: Literal["udp", "tcp"]
+
+    @field_validator("address")
+    @classmethod
+    def one_bare_token(cls, value: str) -> str:
+        if not OPENVPN_REMOTE_ADDRESS.fullmatch(value):
+            raise ValueError("an OpenVPN endpoint address may only hold letters, digits, '.', ':', '_' and '-'")
+        return value
+
+
 class BaseHost(BaseModel):
     id: int | None = Field(default=None)
     remark: str
@@ -940,6 +969,8 @@ class BaseHost(BaseModel):
     subscription_templates: SubscriptionTemplates | None = Field(None)
     final_mask_settings: FinalMask | None = Field(None)
     cipher_suites: str | None = Field(None)
+    # Only read for OpenVPN hosts; another protocol's host never looks at it.
+    openvpn_endpoints: list[OpenVPNEndpoint] | None = Field(None)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -955,6 +986,29 @@ class BaseHost(BaseModel):
         if value is not None and value.xray is None:
             return None
         return value
+
+    @field_validator("openvpn_endpoints", mode="before")
+    @classmethod
+    def no_openvpn_endpoints_is_none(cls, value):
+        """An empty list is the admin having removed every row: the host falls back to its address and port."""
+        return None if value in (None, "", [], ()) else value
+
+    @field_validator("openvpn_endpoints")
+    @classmethod
+    def unique_openvpn_endpoints(cls, value: list[OpenVPNEndpoint] | None):
+        if value is None:
+            return None
+        if len(value) > MAX_OPENVPN_ENDPOINTS:
+            raise ValueError(f"a host may hold at most {MAX_OPENVPN_ENDPOINTS} OpenVPN endpoints")
+        # The same remote twice would be two identical <connection> blocks; the first one is kept.
+        seen: set[tuple[str, int, str]] = set()
+        unique: list[OpenVPNEndpoint] = []
+        for endpoint in value:
+            key = (endpoint.address, endpoint.port, endpoint.protocol)
+            if key not in seen:
+                seen.add(key)
+                unique.append(endpoint)
+        return unique
 
     @field_serializer("final_mask_settings")
     def serialize_final_mask_settings(self, value: FinalMask | None) -> dict[str, Any] | None:
