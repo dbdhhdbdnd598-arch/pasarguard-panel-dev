@@ -525,7 +525,11 @@
         "expired": "Expired message",
         "expiredDescription": "Shown instead of the configs when the subscription has ended.",
         "footer": "Footer",
-        "footerDescription": "The last line of the page, support text for instance."
+        "footerDescription": "The last line of the page, support text for instance.",
+        "openvpnContent": "OpenVPN files as text",
+        "openvpnContentDescription": "The page data carries each OpenVPN file as text, for a \"copy the file\" button. The text holds the password.",
+        "wireguardContent": "WireGuard files as text",
+        "wireguardContentDescription": "The page data carries each WireGuard file as text. The text holds the private key."
       }
     },
     "hwid": {

@@ -445,7 +445,11 @@
         "expired": "到期提示",
         "expiredDescription": "订阅到期时代替配置显示。",
         "footer": "页脚",
-        "footerDescription": "页面最后一行，例如支持信息。"
+        "footerDescription": "页面最后一行，例如支持信息。",
+        "openvpnContent": "OpenVPN 文件以文本提供",
+        "openvpnContentDescription": "页面数据以文本形式携带每个 OpenVPN 文件，用于「复制文件」按钮。文本包含密码。",
+        "wireguardContent": "WireGuard 文件以文本提供",
+        "wireguardContentDescription": "页面数据以文本形式携带每个 WireGuard 文件。文本包含私钥。"
       }
     },
     "hwid": {

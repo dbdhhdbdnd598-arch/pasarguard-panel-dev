@@ -372,3 +372,37 @@ def test_the_raw_subscription_gives_the_page_the_brand_and_texts(
         _cleanup(access_token, user)
         subscription["page_brand"], subscription["page_texts"] = saved_brand or {}, saved_texts or {}
         _put_subscription(access_token, page_brand=saved_brand or {}, page_texts=saved_texts or {})
+
+
+# --- the .ovpn as text in /raw, for a page with a "copy the file" button: off unless an admin turns it on ---
+
+
+def test_the_hosts_file_text_is_not_in_raw_unless_the_admin_turns_it_on(
+    access_token, core, tags, disable_cache, mock_settings
+):
+    """The .ovpn text holds the user's password. By default /raw gives each host's link and nothing of the
+    file; with the setting on, each host also carries its whole file as "content"."""
+    host = _create_host(access_token, tags, remark="Netherlands", address=[ADDRESS_A])
+    user = _user_with(access_token, tags, host)
+    subscription = mock_settings["subscription"]
+    saved = subscription.get("page_openvpn_content", False)
+    try:
+        body = client.get(f"{user['subscription_url']}/raw").json()["body"]
+        assert "content" not in body["openvpn"]["hosts"][0]
+        assert "auth-user-pass" not in client.get(f"{user['subscription_url']}/raw").text
+
+        subscription["page_openvpn_content"] = True
+        from tests.api.test_settings import _put_subscription
+
+        assert _put_subscription(access_token, page_openvpn_content=True).status_code == 200
+        body = client.get(f"{user['subscription_url']}/raw").json()["body"]
+        entry = body["openvpn"]["hosts"][0]
+        assert entry["content"] == client.get(f"{user['subscription_url']}/openvpn/host/{host['id']}").text
+        assert "<auth-user-pass>" in entry["content"]
+        assert sorted(REMOTE.findall(entry["content"].encode())) == [(ADDRESS_A.encode(), b"1194", b"udp")]
+    finally:
+        subscription["page_openvpn_content"] = saved
+        _cleanup(access_token, user)
+        from tests.api.test_settings import _put_subscription
+
+        _put_subscription(access_token, page_openvpn_content=saved)

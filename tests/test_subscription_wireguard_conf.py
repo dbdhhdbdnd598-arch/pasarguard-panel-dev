@@ -99,3 +99,50 @@ def test_formats_that_understand_reserved_still_carry_it():
     singbox.add("wg-warp", "edge.example.com", _inbound(), _settings())
     endpoint = json.loads(singbox.render())["endpoints"][0]
     assert endpoint["peers"][0]["reserved"] == [1, 2, 3]
+
+
+# --- one host's .conf by the host's id: the subscription page links each host alone (mini-phase 20) ---
+
+
+def _conf_files_with_ids(*inbounds: SubscriptionInboundData) -> tuple[WireGuardConfiguration, dict[int, str]]:
+    conf = WireGuardConfiguration()
+    for inbound in inbounds:
+        conf.add(inbound.remark, inbound.address, inbound, _settings())
+    return conf, conf.host_configs()
+
+
+def test_a_hosts_own_conf_is_the_file_the_zip_holds_for_it():
+    """The page links each host's .conf by id; what that link serves must be the very file the zip holds
+    for the host, to the byte."""
+    netherlands = _inbound(id=50, remark="Netherlands")
+    germany = _inbound(id=51, remark="Germany", address="185.0.0.1")
+    conf, by_id = _conf_files_with_ids(netherlands, germany)
+
+    with zipfile.ZipFile(io.BytesIO(conf.render())) as archive:
+        zipped = {name: archive.read(name).decode() for name in archive.namelist()}
+
+    assert sorted(by_id) == [50, 51]
+    assert set(by_id.values()) == set(zipped.values())
+    assert "Endpoint = edge.example.com:51820" in by_id[50]
+    assert "Endpoint = 185.0.0.1:51820" in by_id[51]
+    assert conf.host_config(50) == by_id[50]
+    assert conf.host_config(999) == ""
+
+
+def test_a_host_with_no_id_is_not_reachable_alone_but_is_still_in_the_zip():
+    no_id = _inbound(remark="NoId")
+    conf, by_id = _conf_files_with_ids(no_id)
+
+    assert by_id == {}
+    with zipfile.ZipFile(io.BytesIO(conf.render())) as archive:
+        assert archive.namelist() == ["NoId.conf"]
+
+
+def test_two_hosts_with_the_same_remark_are_two_ids_with_their_own_file():
+    first = _inbound(id=7, remark="Edge", address="198.51.100.1")
+    second = _inbound(id=8, remark="Edge", address="198.51.100.2")
+    _, by_id = _conf_files_with_ids(first, second)
+
+    assert sorted(by_id) == [7, 8]
+    assert "Endpoint = 198.51.100.1:51820" in by_id[7]
+    assert "Endpoint = 198.51.100.2:51820" in by_id[8]

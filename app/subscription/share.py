@@ -50,6 +50,8 @@ XRAY_ONLY_NETWORKS = frozenset({"xdrive"})
 TELEGRAM_PAGE_LINKS_FORMAT = "links_telegram"
 # The OpenVPN host ids the subscription page links each host's own .ovpn by, one per line.
 OPENVPN_HOST_IDS_FORMAT = "openvpn_host_ids"
+# The WireGuard hosts the subscription page links each host's own .conf by, as JSON.
+WIREGUARD_HOST_INDEX_FORMAT = "wireguard_host_index"
 
 # Formats that carry the external share links of the subscription settings (Outline and WireGuard do not).
 SHARE_LINK_FORMATS = (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration)
@@ -97,6 +99,13 @@ def _build_subscription_config(
         return OutlineConfiguration()
     if config_format == "wireguard":
         return WireGuardConfiguration()
+    if config_format.startswith("wireguard:host-"):
+        # One WireGuard host's own .conf: the file the zip of all hosts holds for it, and nothing else.
+        conf = WireGuardConfiguration()
+        conf.host_id = int(config_format.removeprefix("wireguard:host-"))
+        return conf
+    if config_format == WIREGUARD_HOST_INDEX_FORMAT:
+        return WireGuardConfiguration(index_only=True)
     if config_format == OPENVPN_HOST_IDS_FORMAT:
         return OpenVPNConfiguration(host_ids_only=True)
     if config_format.startswith("openvpn"):

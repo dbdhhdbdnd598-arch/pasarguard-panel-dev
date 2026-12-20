@@ -38,6 +38,7 @@ from app.subscription.openvpn import (
 from app.subscription.share import (
     OPENVPN_HOST_IDS_FORMAT,
     TELEGRAM_PAGE_LINKS_FORMAT,
+    WIREGUARD_HOST_INDEX_FORMAT,
     apply_custom_format_variables,
     encode_title,
     generate_subscription,
@@ -518,8 +519,12 @@ class SubscriptionOperation(BaseOperation):
         that host's own ``.ovpn``. A page lists every server with its own download button.
 
         A host's remotes are read off its own file, the very file the link serves, so the page can never
-        show a server the file does not connect to. Nothing else of the file is taken.
+        show a server the file does not connect to. Nothing else of the file is taken, unless the admin
+        turned ``page_openvpn_content`` on: each host then also carries its whole file as ``content``,
+        for a page with a "copy the file" button. The text holds the user's password, which is why it is
+        off by default and a page offers the file by its link alone.
         """
+        with_content = (await subscription_settings()).page_openvpn_content
         hosts = []
         index = await self.openvpn_host_index(user, randomize_order)
         for host_id in index:
@@ -539,9 +544,80 @@ class SubscriptionOperation(BaseOperation):
                     "remotes": [f"{host}:{port}" for host, port, _ in remotes],
                     "transports": sorted({proto.upper() for _, _, proto in remotes}),
                     "url": self.absolute_sub_path(sub_url, f"openvpn/host/{host_id}", request_url),
+                    **({"content": profile} if with_content else {}),
                 }
             )
         return hosts
+
+    async def user_subscription_wireguard_host(
+        self, db: AsyncSession, token: str, host_id: int, request_url: str = "", **headers: str
+    ) -> Response:
+        """One WireGuard host's own ``.conf``, the way ``/wireguard`` serves the zip: by the public link,
+        a plain file a WireGuard app imports from the URL."""
+        db_user = await self.get_validated_sub(db, token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
+        user = await self.validated_user(db_user)
+        content = await generate_subscription(
+            user=user,
+            config_format=f"wireguard:host-{host_id}",
+            as_base64=False,
+            randomize_order=(await subscription_settings()).randomize_order,
+        )
+        if not content:
+            await self.raise_error(message="Not Found", code=404)
+        return Response(
+            content=content,
+            media_type="text/plain",
+            headers={
+                "Content-Disposition": f'inline; filename="{self.download_file_stem(user.username)}-wireguard-{host_id}.conf"'
+            },
+        )
+
+    async def wireguard_page_hosts(
+        self, user: UsersResponseWithInbounds, sub_url: str, request_url: str, randomize_order: bool = False
+    ) -> list[dict]:
+        """The user's WireGuard hosts for the subscription page: one entry per host with the link to that
+        host's own ``.conf``, so a page lists every server with its own download button.
+
+        A host's endpoint is read off its own file, the very file the link serves. Nothing else of the
+        file is taken unless the admin turned ``page_wireguard_content`` on: each host then also carries
+        its whole file as ``content``. The text holds the user's private key, which is why it is off by
+        default.
+        """
+        with_content = (await subscription_settings()).page_wireguard_content
+        hosts = []
+        index = await self.wireguard_host_index(user, randomize_order)
+        for host_id, entry in index.items():
+            content = await generate_subscription(
+                user=user, config_format=f"wireguard:host-{host_id}", as_base64=False, randomize_order=randomize_order
+            )
+            if not content:
+                continue
+            content = content.decode() if isinstance(content, bytes) else content
+            endpoints = re.findall(r"^Endpoint = (\S+)$", content, re.MULTILINE)
+            if not endpoints:
+                continue
+            hosts.append(
+                {
+                    "id": int(host_id),
+                    "name": entry["name"],
+                    "tag": entry["tag"],
+                    "endpoints": endpoints,
+                    "url": self.absolute_sub_path(sub_url, f"wireguard/host/{host_id}", request_url),
+                    **({"content": content} if with_content else {}),
+                }
+            )
+        return hosts
+
+    async def wireguard_host_index(self, user: UsersResponseWithInbounds, randomize_order: bool = False) -> dict:
+        """The user's WireGuard hosts by id with the name a page shows: ``{id: {"name", "tag"}}``."""
+        content = await generate_subscription(
+            user=user,
+            config_format=WIREGUARD_HOST_INDEX_FORMAT,
+            as_base64=False,
+            randomize_order=randomize_order,
+        )
+        text = content.decode() if isinstance(content, bytes) else content
+        return json_loads(text)
 
     @staticmethod
     def absolute_sub_path(sub_url: str, path: str, request_url: str) -> str:
@@ -919,6 +995,7 @@ class SubscriptionOperation(BaseOperation):
         format_variables: dict,
         is_hwid_enabled: bool,
         openvpn: dict | None = None,
+        wireguard: dict | None = None,
     ) -> dict[str, Any]:
         return {
             "user": SubscriptionUserResponse.model_validate(user),
@@ -937,6 +1014,7 @@ class SubscriptionOperation(BaseOperation):
                 is_hwid_enabled=is_hwid_enabled,
             ),
             **({"openvpn": openvpn} if openvpn else {}),
+            **({"wireguard": wireguard} if wireguard else {}),
         }
 
     def _build_raw_subscription_payload(
@@ -949,10 +1027,18 @@ class SubscriptionOperation(BaseOperation):
         headers: dict[str, str],
         is_hwid_enabled: bool,
         openvpn: dict | None = None,
+        wireguard: dict | None = None,
     ) -> dict[str, Any]:
         return {
             "body": self._build_subscription_body_payload(
-                user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled, openvpn=openvpn
+                user,
+                links,
+                formatted_announce,
+                sub_settings,
+                format_variables,
+                is_hwid_enabled,
+                openvpn=openvpn,
+                wireguard=wireguard,
             ),
             "headers": headers,
         }
@@ -975,8 +1061,18 @@ class SubscriptionOperation(BaseOperation):
         # The page's OpenVPN block, under the same gate as the panel's own page: a custom subscription page
         # reads this route, and without it never learned of the user's OpenVPN access at all.
         openvpn = {}
+        wireguard = {}
         if sub_settings.allow_browser_config and sub_settings.manual_sub_request.openvpn:
             openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url, db)
+        if sub_settings.allow_browser_config:
+            wireguard_hosts = await self.wireguard_page_hosts(
+                user, str(format_variables.get("url", "")), request_url, sub_settings.randomize_order
+            )
+            if wireguard_hosts:
+                wireguard = {
+                    "hosts": wireguard_hosts,
+                    "all_url": self.absolute_sub_path(str(format_variables.get("url", "")), "wireguard", request_url),
+                }
 
         return self._build_raw_subscription_payload(
             user,
@@ -987,6 +1083,7 @@ class SubscriptionOperation(BaseOperation):
             response_headers,
             is_hwid_enabled,
             openvpn=openvpn,
+            wireguard=wireguard,
         )
 
     # A Telegram proxy link as telemt writes it: the tg:// scheme, or the https://t.me/proxy page form.

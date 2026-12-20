@@ -10,4 +10,6 @@ defineLocaleKeySuite('Subscription page', /^settings\.subscriptions\.page\./, [
   'settings.subscriptions.page.tagline',
   'settings.subscriptions.page.expired',
   'settings.subscriptions.page.footer',
+  'settings.subscriptions.page.openvpnContent',
+  'settings.subscriptions.page.wireguardContent',
 ])

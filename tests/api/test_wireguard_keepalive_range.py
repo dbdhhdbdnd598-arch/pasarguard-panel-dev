@@ -73,7 +73,7 @@ def _persistent_keepalive_lines(keepalive) -> list[str]:
     inbound = _wireguard_inbound(keepalive)
     conf = WireGuardConfiguration()
     conf.add("wg", inbound.address, inbound, {"private_key": "cHJpdi1rZXk=", "peer_ips": ["10.0.0.2/32"]})
-    rendered = "\n".join(content for _, content in conf.configs)
+    rendered = "\n".join(content for _, content, _ in conf.configs)
     return [line for line in rendered.splitlines() if line.startswith("PersistentKeepalive")]
 
 

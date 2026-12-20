@@ -8,7 +8,7 @@ from app.subscription.wireguard import WireGuardConfiguration
 
 def _names(*remarks: str) -> list[str]:
     config = WireGuardConfiguration()
-    config.configs = [(remark, "[Interface]\n") for remark in remarks]
+    config.configs = [(remark, "[Interface]\n", None) for remark in remarks]
     with zipfile.ZipFile(io.BytesIO(config.render())) as archive:
         return archive.namelist()
 

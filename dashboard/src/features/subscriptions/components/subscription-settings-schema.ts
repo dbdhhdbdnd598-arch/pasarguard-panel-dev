@@ -119,6 +119,8 @@ export const subscriptionSchema = z.object({
       expired: z.string().max(512, 'Expired text must be 512 characters or less').optional(),
     })
     .optional(),
+  page_openvpn_content: z.boolean().optional(),
+  page_wireguard_content: z.boolean().optional(),
   announce: z.string().max(128, 'Announcement must be 128 characters or less').optional(),
   announce_url: z.string().optional().or(z.literal('')),
   allow_browser_config: z.boolean().optional(),

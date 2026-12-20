@@ -329,7 +329,11 @@
         "expired": "پیام اتمام اشتراک",
         "expiredDescription": "به‌جای کانفیگ‌ها وقتی اشتراک تمام شده نشان داده می‌شود.",
         "footer": "متن پایین صفحه",
-        "footerDescription": "آخرین خط صفحه، مثلاً متن پشتیبانی."
+        "footerDescription": "آخرین خط صفحه، مثلاً متن پشتیبانی.",
+        "openvpnContent": "متن فایل‌های OpenVPN",
+        "openvpnContentDescription": "دادهٔ صفحه هر فایل OpenVPN را به‌صورت متن می‌دهد، برای دکمهٔ «کپی متن فایل». متن شامل رمز است.",
+        "wireguardContent": "متن فایل‌های WireGuard",
+        "wireguardContentDescription": "دادهٔ صفحه هر فایل WireGuard را به‌صورت متن می‌دهد. متن شامل کلید خصوصی است."
       }
     },
     "hwid": {

@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import unicodedata
 import zipfile
@@ -18,9 +19,14 @@ _NAME_LIMIT = 64
 
 
 class WireGuardConfiguration(BaseSubscription):
-    def __init__(self):
+    def __init__(self, *, index_only: bool = False):
         self.proxy_remarks = []
-        self.configs: list[tuple[str, str]] = []
+        # (remark, file text, host id); the host id is None for a host the pipeline handed over without one.
+        self.configs: list[tuple[str, str, int | None]] = []
+        # Set for a per-host file: render() gives that host's own .conf instead of the zip.
+        self.host_id: int | None = None
+        # Set for the subscription page's index: render() lists the hosts by id instead of a file.
+        self.index_only = index_only
 
     def _render_config(self, config_dict: dict[str, dict[str, str]]) -> str:
         """Render a structured dictionary to WireGuard .conf format."""
@@ -70,13 +76,41 @@ class WireGuardConfiguration(BaseSubscription):
             config_data["Peer"]["PersistentKeepalive"] = str(min(keepalive, WIREGUARD_MAX_KEEPALIVE_SECONDS))
 
         config_content = self._render_config(config_data)
-        self.configs.append((remark, config_content))
+        self.configs.append((remark, config_content, getattr(inbound, "id", None)))
+
+    def host_configs(self) -> dict[int, str]:
+        """Every host's own ``.conf`` by the host's id: ``{host id: file text}``.
+
+        The very files the zip holds for those hosts, built in one pass with them, so a host reached
+        alone serves the text the zip would have given for it. The subscription page links each host by
+        id. A host without an id (an older release's cache) is not in the map; it is still in the zip.
+        """
+        return {host_id: content for _, content, host_id in self.configs if host_id is not None}
+
+    def host_config(self, host_id: int) -> str:
+        """One host's own ``.conf``, or ``""`` when the user cannot reach that host."""
+        return self.host_configs().get(host_id, "")
+
+    def host_index(self) -> dict[int, dict]:
+        """The hosts a user can reach, by id: ``{host id: {"name", "tag"}}``, for the page that lists each
+        host with the link to its own file."""
+        index: dict[int, dict] = {}
+        for remark, _, host_id in self.configs:
+            if host_id is not None and host_id not in index:
+                index[host_id] = {"name": remark, "tag": remark}
+        return index
 
     def render(self) -> bytes:
+        if self.index_only:
+            return json.dumps(self.host_index()).encode()
+        if self.host_id is not None:
+            # One host's own file: the text the zip of all hosts holds for it, and nothing of another host.
+            # Empty for a host the user cannot reach; the route turns that into a 404.
+            return self.host_config(self.host_id).encode()
         zip_buffer = io.BytesIO()
         used_names: set[str] = set()
         with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-            for remark, config_content in self.configs:
+            for remark, config_content, _ in self.configs:
                 zip_file.writestr(self._archive_name(remark, used_names), config_content)
 
         zip_buffer.seek(0)

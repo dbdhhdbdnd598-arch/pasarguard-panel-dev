@@ -1,5 +1,6 @@
 import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Palette } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -111,6 +112,50 @@ export function SubscriptionPageSection({ form }: SubscriptionPageSectionProps) 
               {t('settings.subscriptions.page.expiredDescription', { defaultValue: 'Shown instead of the configs when the subscription has ended.' })}
             </FormDescription>
             <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
+        name="page_openvpn_content"
+        render={({ field }) => (
+          <FormItem className="flex flex-row items-center justify-between gap-3 rounded-md border p-3">
+            <div className="space-y-0.5">
+              <FormLabel className="text-xs font-medium sm:text-sm">
+                {t('settings.subscriptions.page.openvpnContent', { defaultValue: 'OpenVPN files as text' })}
+              </FormLabel>
+              <FormDescription className="text-muted-foreground text-xs">
+                {t('settings.subscriptions.page.openvpnContentDescription', {
+                  defaultValue: 'The page data carries each OpenVPN file as text, for a "copy the file" button. The text holds the password.',
+                })}
+              </FormDescription>
+            </div>
+            <FormControl>
+              <Switch checked={field.value === true} onCheckedChange={field.onChange} />
+            </FormControl>
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
+        name="page_wireguard_content"
+        render={({ field }) => (
+          <FormItem className="flex flex-row items-center justify-between gap-3 rounded-md border p-3">
+            <div className="space-y-0.5">
+              <FormLabel className="text-xs font-medium sm:text-sm">
+                {t('settings.subscriptions.page.wireguardContent', { defaultValue: 'WireGuard files as text' })}
+              </FormLabel>
+              <FormDescription className="text-muted-foreground text-xs">
+                {t('settings.subscriptions.page.wireguardContentDescription', {
+                  defaultValue: 'The page data carries each WireGuard file as text. The text holds the private key.',
+                })}
+              </FormDescription>
+            </div>
+            <FormControl>
+              <Switch checked={field.value === true} onCheckedChange={field.onChange} />
+            </FormControl>
           </FormItem>
         )}
       />

@@ -366,6 +366,13 @@ class Subscription(BaseModel):
     # What a custom subscription page shows as its own; see PageBrand and PageTexts.
     page_brand: PageBrand = Field(default_factory=PageBrand)
     page_texts: PageTexts = Field(default_factory=PageTexts)
+    # Whether the subscription page's data carries each OpenVPN host's .ovpn as text, for a page with a
+    # "copy the file" button. The text holds the user's password, so it is off unless an admin turns it on;
+    # a page then offers the file by its link alone.
+    page_openvpn_content: bool = Field(default=False)
+    # The same for each WireGuard host's .conf. That text holds the user's private key, so it is off
+    # unless an admin turns it on.
+    page_wireguard_content: bool = Field(default=False)
     url_prefix: str = Field(default="")
     update_interval: int = Field(default=12)
     support_url: str = Field(default="https://t.me/")
