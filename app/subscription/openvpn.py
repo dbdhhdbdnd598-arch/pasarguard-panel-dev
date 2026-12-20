@@ -335,6 +335,58 @@ def openvpn_core_profiles(
     }
 
 
+def openvpn_server_profiles(
+    remotes: list[tuple[str, SubscriptionInboundData]],
+    settings: dict,
+) -> dict[str, str]:
+    """One ``.ovpn`` per OpenVPN server the user can reach, every core: the zip's contents.
+
+    Each file holds that one server as its single remote, under the PKI of the server's own core (a file never
+    carries another core's CA), the credentials inline. Files are named ``<username>-openvpn-<host>-<udp|tcp>
+    .ovpn``, the host being the user's host remark made a slug, or the inbound's tag when the remark keeps
+    nothing of a file name. Two servers of one core differ by transport, or by host, so they never collide; a
+    host named the same on both transports gets the core's instance tag to tell them apart.
+    """
+    if not (settings.get("username") and settings.get("password")):
+        return {}
+    username, password = _credentials(settings)
+    user_slug = _FILE_SAFE.sub("-", username).strip("-.")
+    servers = [
+        (address, inbound)
+        for address, inbound in remotes
+        if inbound.protocol == "openvpn" and inbound.openvpn_ca_cert and inbound.openvpn_tls_crypt_key
+    ]
+    # The host's name and the transport name a server; hosts named alike on one transport are told apart by
+    # their inbound tag, and all of them get the tag so the names do not depend on the order of the hosts.
+    stems = [
+        (
+            _FILE_SAFE.sub("-", (inbound.remark or "").lower()).strip("-.") or profile_file_stem(inbound.inbound_tag),
+            inbound,
+        )
+        for _, inbound in servers
+    ]
+    repeated = {
+        (stem, inbound.network)
+        for stem, inbound in stems
+        if sum(1 for s, i in stems if (s, i.network) == (stem, inbound.network)) > 1
+    }
+    files: dict[str, str] = {}
+    for (address, inbound), (stem, _) in zip(servers, stems):
+        tag = f"-{profile_file_stem(inbound.inbound_tag)}" if (stem, inbound.network) in repeated else ""
+        files[f"{user_slug}-openvpn-{stem}{tag}-{inbound.network}.ovpn"] = render_ovpn_inline(
+            protocol=inbound.network,
+            remotes=[(address, _single_port(inbound.port))],
+            cipher=inbound.openvpn_cipher,
+            auth=inbound.openvpn_auth,
+            tun_mtu=inbound.openvpn_tun_mtu,
+            ca_cert=inbound.openvpn_ca_cert,
+            tls_crypt_key=inbound.openvpn_tls_crypt_key,
+            username=username,
+            password=password,
+        )
+    return files
+
+
 def zip_files(files: dict[str, str]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -375,7 +427,7 @@ class OpenVPNConfiguration:
             files = openvpn_core_profiles(self.remotes, self.settings, core_id=self.core_id, core_names=core_names)
             return files[next(iter(files))].encode() if files else b""
         if self.variant == ALL_VARIANT:
-            files = openvpn_core_profiles(self.remotes, self.settings, core_names=core_names)
+            files = openvpn_server_profiles(self.remotes, self.settings)
             return zip_files(files) if files else b""
         if self.variant == SPLIT_VARIANT:
             files = openvpn_files(self.remotes, self.settings)
