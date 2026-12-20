@@ -81,6 +81,7 @@ from app.models.user import (
     ExpiredUsersQuery,
     ModifyUserByTemplate,
     NextPlanModel,
+    OpenVPNCoreRef,
     RemoveUsersResponse,
     UserCreate,
     UserListQuery,
@@ -119,7 +120,11 @@ from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_
 from app.utils.jwt import create_subscription_token
 from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
-from app.utils.openvpn import prepare_openvpn_credentials
+from app.utils.openvpn import (
+    prepare_openvpn_credentials,
+    reachable_openvpn_cores,
+    reachable_openvpn_cores_for_users,
+)
 from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
@@ -393,11 +398,13 @@ class UserOperation(BaseOperation):
 
         users_list = []
         for db_user in db_users:
-            users_list.append(await self.validate_user(db_user))
+            users_list.append(await self.validate_user(db_user, db=db))
 
         return [user.subscription_url for user in users_list]
 
-    async def validate_user(self, db_user: User, include_subscription_url: bool = True) -> UserNotificationResponse:
+    async def validate_user(
+        self, db_user: User, include_subscription_url: bool = True, db: AsyncSession | None = None
+    ) -> UserNotificationResponse:
         lifetime_used_traffic = db_user.lifetime_used_traffic
         group_ids = list(db_user.group_ids or [])
         group_names = list(db_user.group_names or [])
@@ -407,6 +414,9 @@ class UserOperation(BaseOperation):
         user.group_names = group_names
         if include_subscription_url:
             user.subscription_url = await self.generate_subscription_url(user)
+        user.openvpn_cores = [
+            OpenVPNCoreRef(id=core.id, name=core.name) for core in await reachable_openvpn_cores(db, db_user)
+        ]
         return user
 
     @staticmethod
@@ -1536,6 +1546,11 @@ class UserOperation(BaseOperation):
 
             for user, url in zip(users, urls):
                 user.subscription_url = url
+
+        with phase("users.openvpn_cores"):
+            cores_by_user = await reachable_openvpn_cores_for_users(db, users)
+        for user in users:
+            user.openvpn_cores = [OpenVPNCoreRef(id=core.id, name=core.name) for core in cores_by_user.get(user.id, ())]
 
         response = UsersResponse(users=users, total=count)
 

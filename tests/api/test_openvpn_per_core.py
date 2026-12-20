@@ -274,3 +274,43 @@ def test_per_core_default_and_all_have_a_cache_entry_each_and_a_repeat_is_served
     assert str(core_a["id"]) in rendered[0] and str(core_b["id"]) in rendered[1], rendered
     assert rendered[2] == "openvpn" and rendered[3] == "openvpn:all", rendered
     assert len(set(rendered)) == 4
+
+
+# --- the admin's user response names the cores, for the dashboard's menu ---
+
+
+def test_the_user_response_names_each_core_the_user_can_reach(two_cores, access_token):
+    user, core_a, core_b = two_cores["user"], two_cores["core_a"], two_cores["core_b"]
+
+    shown = client.get(f"/api/user/by-id/{user['id']}", headers=auth_headers(access_token)).json()
+
+    assert {(c["id"], c["name"]) for c in shown["openvpn_cores"]} == {
+        (core_a["id"], "Core A"),
+        (core_b["id"], "Core B"),
+    }
+
+
+def test_a_core_the_user_cannot_reach_is_not_named(two_cores, access_token):
+    user = two_cores["user"]
+    other = _openvpn_core(access_token, "Core C", [{"tag": "ovpn-udp-c", "protocol": "udp", "port": 1196, "network": "10.8.2.0/24"}])
+    try:
+        shown = client.get(f"/api/user/by-id/{user['id']}", headers=auth_headers(access_token)).json()
+        assert {c["id"] for c in shown["openvpn_cores"]} == {two_cores["core_a"]["id"], two_cores["core_b"]["id"]}
+    finally:
+        delete_core(access_token, other["id"])
+
+
+def test_a_user_without_openvpn_credentials_names_no_core(access_token):
+    user = create_user(access_token)
+    try:
+        shown = client.get(f"/api/user/by-id/{user['id']}", headers=auth_headers(access_token)).json()
+        assert shown["openvpn_cores"] == []
+    finally:
+        delete_user(access_token, user["username"])
+
+
+def test_the_listing_names_the_cores_too(two_cores, access_token):
+    user = two_cores["user"]
+    listing = client.get("/api/users", headers=auth_headers(access_token)).json()["users"]
+    shown = next(item for item in listing if item["id"] == user["id"])
+    assert {c["name"] for c in shown["openvpn_cores"]} == {"Core A", "Core B"}

@@ -43,6 +43,7 @@ def mock_db_session(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("app.utils.jwt.GetDB", GetTestDB)
     # The per-core profiles are named after the cores, which share.py reads from the database.
     monkeypatch.setattr("app.subscription.share.GetDB", GetTestDB)
+    monkeypatch.setattr("app.utils.openvpn.GetDB", GetTestDB)
     return db_session
 
 
@@ -625,26 +626,28 @@ def two_cores(access_token):
     """Core A (one udp and one tcp instance, one PKI) and Core B (one udp instance, its own PKI); the user reaches
     all three hosts."""
     clear_sub_config_cache()
+    # Inbound tags are the panel's keys across cores (a shared tag resolves to one core), so each is unique here.
+    tags = {name: unique_name(f"ovpn-{name}") for name in ("udp-a", "tcp-a", "udp-b")}
     core_a = _openvpn_core(
         access_token,
         "Core A",
         [
-            {"tag": "ovpn-udp-a", "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"},
-            {"tag": "ovpn-tcp-a", "protocol": "tcp", "port": 443, "network": "10.8.1.0/24"},
+            {"tag": tags["udp-a"], "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"},
+            {"tag": tags["tcp-a"], "protocol": "tcp", "port": 443, "network": "10.8.1.0/24"},
         ],
     )
     core_b = _openvpn_core(
-        access_token, "Core B", [{"tag": "ovpn-udp-b", "protocol": "udp", "port": 1195, "network": "10.9.0.0/24"}]
+        access_token, "Core B", [{"tag": tags["udp-b"], "protocol": "udp", "port": 1195, "network": "10.9.0.0/24"}]
     )
     hosts = [
-        _openvpn_host(access_token, "ovpn-udp-a", 1194, "198.51.100.7"),
-        _openvpn_host(access_token, "ovpn-tcp-a", 443, "198.51.100.8"),
-        _openvpn_host(access_token, "ovpn-udp-b", 1195, "203.0.113.9"),
+        _openvpn_host(access_token, tags["udp-a"], 1194, "198.51.100.7"),
+        _openvpn_host(access_token, tags["tcp-a"], 443, "198.51.100.8"),
+        _openvpn_host(access_token, tags["udp-b"], 1195, "203.0.113.9"),
     ]
-    group = create_group(access_token, inbound_tags=["ovpn-udp-a", "ovpn-tcp-a", "ovpn-udp-b"])
+    group = create_group(access_token, inbound_tags=list(tags.values()))
     user = create_user(access_token, group_ids=[group["id"]])
     try:
-        yield {"user": user, "group": group, "core_a": core_a, "core_b": core_b}
+        yield {"user": user, "group": group, "core_a": core_a, "core_b": core_b, "tags": tags}
     finally:
         clear_sub_config_cache()
         delete_user(access_token, user["username"])

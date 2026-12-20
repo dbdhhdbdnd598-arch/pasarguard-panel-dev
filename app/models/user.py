@@ -132,6 +132,13 @@ class UserStatusToggle(BaseModel):
     disabled: bool
 
 
+class OpenVPNCoreRef(BaseModel):
+    """An OpenVPN core a user can reach: what the dashboard needs to offer that core's profile."""
+
+    id: int
+    name: str
+
+
 class UserNotificationResponse(User):
     # An admin's view of the user: the proxy settings with every credential, the OpenVPN password included.
     proxy_settings: ProxyTable = Field(default_factory=ProxyTable)
@@ -146,6 +153,8 @@ class UserNotificationResponse(User):
     subscription_url: str = Field(default="")
     admin: AdminContactInfo | None = Field(default=None)
     group_names: list[str] | None = Field(default_factory=list)
+    # The OpenVPN cores the user can reach, in core order; empty without OpenVPN credentials.
+    openvpn_cores: list[OpenVPNCoreRef] = Field(default_factory=list)
     model_config = ConfigDict(from_attributes=True)
 
     @field_validator("used_traffic", "lifetime_used_traffic", "data_limit", mode="before")
@@ -166,6 +175,8 @@ class SubscriptionUserResponse(UserResponse):
     note: str | None = Field(None, exclude=True)
     auto_delete_in_days: int | None = Field(None, exclude=True)
     subscription_url: str | None = Field(None, exclude=True)
+    # A shareable token's info names no core: which servers a user may reach is the admin's to see.
+    openvpn_cores: list[OpenVPNCoreRef] = Field(default_factory=list, exclude=True)
     ip: str | None = Field(default=None)
     model_config = ConfigDict(from_attributes=True)
 
