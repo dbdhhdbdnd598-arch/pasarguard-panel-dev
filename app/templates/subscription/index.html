@@ -630,6 +630,64 @@
                 </button>
             </div>
             {% endif %}
+            {%- if openvpn and openvpn.transports %}
+            <style>
+                .openvpn-hint {
+                    color: hsl(var(--muted-foreground));
+                    font-size: 0.85rem;
+                    text-align: center;
+                    margin: -4px 0 12px;
+                }
+
+                .openvpn-badge {
+                    background: hsl(var(--accent));
+                    color: hsl(var(--accent-foreground));
+                    padding: 2px 8px;
+                    border-radius: 4px;
+                    font-size: 0.75rem;
+                    font-weight: 500;
+                    white-space: nowrap;
+                }
+
+                .openvpn-remotes {
+                    flex: 1;
+                    min-width: 0;
+                    font-family: ui-monospace, 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+                    font-size: 0.8rem;
+                    color: hsl(var(--foreground));
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+
+                @media screen and (max-width: 768px) {
+                    .openvpn-remotes {
+                        width: 100%;
+                        white-space: normal;
+                        word-break: break-all;
+                        text-align: center;
+                    }
+                }
+            </style>
+            <div class="links-section openvpn-card" id="openvpn">
+                <h2>OpenVPN</h2>
+                <p class="openvpn-hint">Download the .ovpn profile for your connection, or copy its link to import it in your app.</p>
+                {% for transport in openvpn.transports %}
+                <div class="link-item openvpn-transport">
+                    <span class="openvpn-badge">{{ transport.transport }}</span>
+                    <span class="openvpn-remotes">{{ transport.remotes | join(', ') }}</span>
+                    <a class="open-button openvpn-download" href="{{ transport.url }}" download>Download .ovpn</a>
+                    <button
+                        class="copy-button"
+                        data-link="{{ transport.url }}"
+                        onclick="copyLink(this.dataset.link, this)"
+                    >
+                        Copy link
+                    </button>
+                </div>
+                {% endfor %}
+            </div>
+            {%- endif %}
 
             {% if apps %}
             <h2 style="text-align: center; font-size: 1.8rem; font-weight: 600; margin-bottom: 25px;">Recommended Applications</h2>

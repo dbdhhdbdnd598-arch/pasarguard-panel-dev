@@ -2,6 +2,7 @@ import re
 from datetime import UTC, datetime as dt
 from json import dumps as json_dumps
 from typing import Any, ClassVar
+from urllib.parse import urljoin
 
 from fastapi import HTTPException, Response, status
 from fastapi.responses import HTMLResponse
@@ -405,6 +406,57 @@ class SubscriptionOperation(BaseOperation):
         )
 
     @staticmethod
+    async def openvpn_content(
+        user: UsersResponseWithInbounds, variant: str, transport: str, *, randomize_order: bool
+    ) -> str | bytes:
+        """The rendered profile, or nothing when the user has no OpenVPN host on that transport."""
+        config_format = "openvpn" if transport == "udp" else f"openvpn-{transport}"
+        if variant == SPLIT_VARIANT:
+            config_format = f"{config_format}:{SPLIT_VARIANT}"
+        return await generate_subscription(
+            user=user,
+            config_format=config_format,
+            as_base64=False,
+            randomize_order=randomize_order,
+        )
+
+    _OPENVPN_REMOTE = re.compile(r"^remote (\S+) (\d+) (\S+)$", re.MULTILINE)
+
+    async def openvpn_page_entries(self, user: UsersResponseWithInbounds, sub_url: str, request_url: str) -> dict:
+        """The user's OpenVPN access for the subscription page, or ``{}`` when they have none.
+
+        Each entry of ``transports`` is a transport the profile has hosts on, with those hosts as ``host:port``
+        and the absolute link to its profile. The hosts are read off the profile itself, so the page can never
+        show a server the profile does not connect to. Nothing else of the profile is taken: the page must not
+        carry the credentials.
+        """
+        credentials = user.proxy_settings.openvpn
+        if not (credentials.username and credentials.password):
+            return {}
+        randomize_order = (await subscription_settings()).randomize_order
+        transports = []
+        for transport in OPENVPN_TRANSPORTS:
+            content = await self.openvpn_content(user, INLINE_VARIANT, transport, randomize_order=randomize_order)
+            if content:
+                profile = content.decode() if isinstance(content, bytes) else content
+                transports.append(
+                    {
+                        "transport": transport.upper(),
+                        "remotes": [f"{host}:{port}" for host, port, _ in self._OPENVPN_REMOTE.findall(profile)],
+                        "url": self.absolute_sub_path(
+                            sub_url, "openvpn" if transport == "udp" else "openvpn-tcp", request_url
+                        ),
+                    }
+                )
+        return {"transports": transports} if transports else {}
+
+    @staticmethod
+    def absolute_sub_path(sub_url: str, path: str, request_url: str) -> str:
+        """``<sub url>/<path>`` as an absolute URL. A subscription URL without a scheme is a path on the panel
+        serving the page, so it is resolved against the request."""
+        return f"{urljoin(request_url, sub_url).rstrip('/')}/{path}"
+
+    @staticmethod
     def download_file_stem(filename: str) -> str:
         """A file name that cannot break the Content-Disposition header it goes into.
 
@@ -429,15 +481,8 @@ class SubscriptionOperation(BaseOperation):
         """
         if variant not in VARIANTS or transport not in OPENVPN_TRANSPORTS:
             await self.raise_error(message="Unknown OpenVPN variant", code=422)
-        sub_settings = await subscription_settings()
-        config_format = "openvpn" if transport == "udp" else f"openvpn-{transport}"
-        if variant == SPLIT_VARIANT:
-            config_format = f"{config_format}:{SPLIT_VARIANT}"
-        content = await generate_subscription(
-            user=user,
-            config_format=config_format,
-            as_base64=False,
-            randomize_order=sub_settings.randomize_order,
+        content = await self.openvpn_content(
+            user, variant, transport, randomize_order=(await subscription_settings()).randomize_order
         )
         if not content:
             await self.raise_error(message="Not Found", code=404)
@@ -601,11 +646,14 @@ class SubscriptionOperation(BaseOperation):
             format_variables = await self.get_format_variables(user)
             formatted_announce = self._format_announce(sub_settings, format_variables)
 
+            openvpn = {}
+            if is_allow_browser_config and sub_settings.manual_sub_request.openvpn:
+                openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url)
             return HTMLResponse(
                 render_sub_page(
                     template,
                     self._build_subscription_body_payload(
-                        user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled
+                        user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled, openvpn
                     ),
                     subscription_url=str(format_variables.get("url", "")),
                 )
@@ -736,17 +784,20 @@ class SubscriptionOperation(BaseOperation):
         sub_settings: SubSettings,
         format_variables: dict,
         is_hwid_enabled: bool,
+        openvpn: dict | None = None,
     ) -> dict[str, Any]:
         return {
             "user": SubscriptionUserResponse.model_validate(user),
             "links": links,
             "announce": formatted_announce,
             "announce_url": self._format_announce_url(sub_settings, format_variables),
+            # The recommended applications are the admin's own setting: nothing is added to them.
             "apps": self._make_apps_import_urls(
                 sub_settings.applications,
                 format_variables,
                 is_hwid_enabled=is_hwid_enabled,
             ),
+            **({"openvpn": openvpn} if openvpn else {}),
         }
 
     def _build_raw_subscription_payload(

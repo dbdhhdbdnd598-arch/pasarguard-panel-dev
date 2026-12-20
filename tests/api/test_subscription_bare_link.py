@@ -11,7 +11,6 @@ from fastapi import status
 from app.db.models import Settings
 from app.models.settings import ConfigFormat
 from app.settings import subscription_settings
-from app.subscription.config_cache import clear_sub_config_cache
 from tests.api import client
 from tests.api.helpers import (
     auth_headers,
@@ -24,7 +23,6 @@ from tests.api.helpers import (
     get_inbounds,
     unique_name,
 )
-from tests.api.test_subscription_openvpn import _create_openvpn_core_with_tcp
 from tests.api.test_user_openvpn import _stored_settings
 
 HOST = "vpn.example.net"
@@ -43,79 +41,6 @@ OPENVPN_USER_AGENTS = (
 
 # Apps that must keep what they get today.
 LINK_FORMATS = ("links", "links_base64", "clash", "clash_meta", "sing_box", "xray")
-
-
-@pytest.fixture
-def openvpn_tcp_setup(access_token, disable_cache):
-    """A core with a udp and a tcp instance, one host each, and a user who may use both."""
-    headers = auth_headers(access_token)
-    clear_sub_config_cache()
-    core = _create_openvpn_core_with_tcp(access_token)
-    hosts = []
-    for tag, port in (("ovpn-udp", PORT), ("ovpn-tcp", TCP_PORT)):
-        response = client.post(
-            "/api/host",
-            headers=headers,
-            json={
-                "remark": unique_name(f"ovpn_host_{tag}"),
-                "address": [HOST],
-                "port": port,
-                "inbound_tag": tag,
-                "priority": 1,
-            },
-        )
-        assert response.status_code == status.HTTP_201_CREATED, response.text
-        hosts.append(response.json())
-    group = create_group(access_token, inbound_tags=["ovpn-udp", "ovpn-tcp"])
-    user = create_user(access_token, group_ids=[group["id"]])
-    try:
-        yield user, group
-    finally:
-        clear_sub_config_cache()
-        delete_user(access_token, user["username"])
-        delete_group(access_token, group["id"])
-        for host in hosts:
-            client.delete(f"/api/host/{host['id']}", headers=headers)
-        delete_core(access_token, core["id"])
-
-
-@pytest.fixture
-def tcp_only_setup(access_token, disable_cache):
-    """A core with only a tcp instance, and a user who may use it."""
-    headers = auth_headers(access_token)
-    clear_sub_config_cache()
-    core = create_core(
-        access_token,
-        name=unique_name("openvpn"),
-        config={
-            "instances": [{"tag": "ovpn-tcp", "protocol": "tcp", "port": TCP_PORT, "network": "10.9.0.0/24"}],
-            "pki": "generate",
-        },
-        type="openvpn",
-    )
-    response = client.post(
-        "/api/host",
-        headers=headers,
-        json={
-            "remark": unique_name("ovpn_host_tcp"),
-            "address": [HOST],
-            "port": TCP_PORT,
-            "inbound_tag": "ovpn-tcp",
-            "priority": 1,
-        },
-    )
-    assert response.status_code == status.HTTP_201_CREATED, response.text
-    host = response.json()
-    group = create_group(access_token, inbound_tags=["ovpn-tcp"])
-    user = create_user(access_token, group_ids=[group["id"]])
-    try:
-        yield user, group
-    finally:
-        clear_sub_config_cache()
-        delete_user(access_token, user["username"])
-        delete_group(access_token, group["id"])
-        client.delete(f"/api/host/{host['id']}", headers=headers)
-        delete_core(access_token, core["id"])
 
 
 @pytest.fixture
