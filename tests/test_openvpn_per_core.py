@@ -7,7 +7,12 @@ import zipfile
 
 import pytest
 
-from app.subscription.openvpn import OpenVPNConfiguration, openvpn_core_profiles, profile_file_stem
+from app.subscription.openvpn import (
+    OpenVPNConfiguration,
+    openvpn_core_profiles,
+    openvpn_server_profiles,
+    profile_file_stem,
+)
 from tests.test_openvpn_subscription import CA, TLS_CRYPT, _inbound, _settings
 
 
@@ -189,16 +194,72 @@ def test_the_core_name_becomes_a_file_safe_slug(name, stem):
 # --- the zip ---
 
 
-def test_the_zip_holds_one_ovpn_per_core():
+def _zip(conf):
+    with zipfile.ZipFile(io.BytesIO(conf.render(core_names=CORE_NAMES))) as archive:
+        assert archive.testzip() is None
+        return {name: archive.read(name).decode() for name in archive.namelist()}
+
+
+def test_the_zip_holds_one_ovpn_per_server_every_core():
+    """The zip is one file per server, not per core: a core with udp and tcp servers gives two files, each
+    with a single remote under the core's own PKI."""
     conf = OpenVPNConfiguration(variant="all")
     for address, inbound in _two_cores():
         conf.add(inbound.remark, address, inbound, _settings())
+    files = _zip(conf)
 
-    with zipfile.ZipFile(io.BytesIO(conf.render(core_names=CORE_NAMES))) as archive:
-        assert archive.testzip() is None
-        names = archive.namelist()
+    # The hosts of the fixture are all named "NL": the tcp server keeps the bare name, the two udp servers
+    # both get their tag so neither name depends on the order of the hosts.
+    assert sorted(files) == [
+        "pg-42-openvpn-nl-ams-udp-udp.ovpn",
+        "pg-42-openvpn-nl-tcp.ovpn",
+        "pg-42-openvpn-nl-teh-udp-udp.ovpn",
+    ]
+    by_addr = {re.findall(r"^remote (\S+) (\d+) (udp|tcp)$", body, re.MULTILINE)[0][0]: body for body in files.values()}
+    for body in files.values():
+        assert body.count("<connection>") == 1, body
+    # Each file carries its own core's CA and never the other's.
+    assert CA.strip() in by_addr["198.51.100.7"] and OTHER_CA.strip() not in by_addr["198.51.100.7"]
+    assert CA.strip() in by_addr["198.51.100.8"] and OTHER_CA.strip() not in by_addr["198.51.100.8"]
+    assert OTHER_CA.strip() in by_addr["203.0.113.9"] and CA.strip() not in by_addr["203.0.113.9"]
 
-    assert sorted(names) == ["pg-42-openvpn-amsterdam.ovpn", "pg-42-openvpn-tehran.ovpn"]
+
+def _named(remark: str, tag: str, network: str = "udp", port: int = 1194):
+    """A host's inbound as the panel builds it: the inbound carries the host's own remark (app/core/hosts.py)."""
+    inbound = _core_inbound(7, "Amsterdam", tag=tag, network=network, port=port)
+    inbound.remark = remark
+    return inbound
+
+
+def test_a_zip_file_is_named_after_the_host_and_the_transport():
+    """<username>-openvpn-<host>-<udp|tcp>.ovpn. A host named alike on both transports is told apart by the
+    transport; a remark that keeps nothing of a file name falls back to the inbound tag."""
+    remotes = [
+        ("198.51.100.1", _named("Netherlands 01", "ams-udp")),
+        ("198.51.100.2", _named("Netherlands 01", "ams-tcp", network="tcp", port=443)),
+    ]
+    conf = OpenVPNConfiguration(variant="all")
+    for address, inbound in remotes:
+        conf.add(inbound.remark, address, inbound, _settings())
+    assert sorted(_zip(conf)) == ["pg-42-openvpn-netherlands-01-tcp.ovpn", "pg-42-openvpn-netherlands-01-udp.ovpn"]
+
+    remotes = [("198.51.100.1", _named("تهران", "ams-udp")), ("198.51.100.2", _named("تهران", "ams-tcp", "tcp", 443))]
+    profiles = openvpn_server_profiles(remotes, _settings())
+    assert sorted(profiles) == ["pg-42-openvpn-ams-tcp-tcp.ovpn", "pg-42-openvpn-ams-udp-udp.ovpn"]
+
+
+def test_two_servers_of_one_core_named_alike_never_collide():
+    """Same remark on two udp servers of one core (two instances): the tag keeps the files apart."""
+    remotes = [("198.51.100.1", _named("Edge", "ams-a")), ("198.51.100.2", _named("Edge", "ams-b", port=1195))]
+    profiles = openvpn_server_profiles(remotes, _settings())
+    assert set(profiles) == {"pg-42-openvpn-edge-ams-a-udp.ovpn", "pg-42-openvpn-edge-ams-b-udp.ovpn"}
+
+
+def test_the_zip_of_a_user_without_credentials_is_empty():
+    conf = OpenVPNConfiguration(variant="all")
+    for address, inbound in _two_cores():
+        conf.add(inbound.remark, address, inbound, {})
+    assert conf.render(core_names=CORE_NAMES) == b""
 
 
 def test_two_cores_with_one_name_never_share_a_file():

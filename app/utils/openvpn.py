@@ -6,9 +6,8 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import GetDB
 from app.db.crud.wireguard import tags_from_groups
-from app.db.models import CoreConfig, CoreType, User
+from app.db.models import CoreConfig, CoreType
 from app.models.proxy import OpenVPNSettings, ProxyTable, generate_openvpn_password
 
 # The node's rule for an OpenVPN username (backend/openvpn/user.go): 1 to 64 characters of this class. It is
@@ -37,56 +36,6 @@ def username_for_user(username: str) -> str:
 async def get_openvpn_cores(db: AsyncSession) -> list[CoreConfig]:
     result = await db.execute(select(CoreConfig).where(CoreConfig.type == CoreType.openvpn))
     return list(result.scalars().all())
-
-
-async def reachable_openvpn_cores_for_users(db: AsyncSession, users: Iterable[User]) -> dict[int, list[CoreConfig]]:
-    """``reachable_openvpn_cores`` for many users at once: one read of the cores, no query per user."""
-    users = list(users)
-    with_credentials = [
-        user
-        for user in users
-        if (settings := (user.proxy_settings or {}).get("openvpn"))
-        and settings.get("username")
-        and settings.get("password")
-    ]
-    if not with_credentials:
-        return {}
-    cores = sorted(await get_openvpn_cores(db), key=lambda core: core.id)
-    by_tag: dict[str, list[CoreConfig]] = {}
-    for core in cores:
-        for tag in openvpn_core_tags([core]):
-            by_tag.setdefault(tag, []).append(core)
-    result: dict[int, list[CoreConfig]] = {}
-    for user in with_credentials:
-        seen: list[CoreConfig] = []
-        for group in user.groups:
-            for tag in await tags_from_groups([group]):
-                for core in by_tag.get(tag, ()):
-                    if core not in seen:
-                        seen.append(core)
-        if seen:
-            result[user.id] = seen
-    return result
-
-
-async def reachable_openvpn_cores(db: AsyncSession | None, user: User) -> list[CoreConfig]:
-    """The OpenVPN cores whose instances a user can reach, in core order; none without OpenVPN credentials."""
-    settings = (user.proxy_settings or {}).get("openvpn")
-    if not isinstance(settings, dict) or not (settings.get("username") and settings.get("password")):
-        return []
-    if db is not None:
-        return await _cores_reaching_groups(db, user)
-    async with GetDB() as session:
-        return await _cores_reaching_groups(session, user)
-
-
-async def _cores_reaching_groups(db: AsyncSession, user: User) -> list[CoreConfig]:
-    cores = sorted(await get_openvpn_cores(db), key=lambda core: core.id)
-    if not cores:
-        return []
-    reachable = await tags_from_groups(await user.awaitable_attrs.groups)
-    tags = openvpn_core_tags(cores) & reachable
-    return [core for core in cores if openvpn_core_tags([core]) & tags]
 
 
 async def openvpn_core_names(db: AsyncSession | None = None) -> dict[int, str]:

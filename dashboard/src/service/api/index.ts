@@ -2198,14 +2198,6 @@ export interface NotificationSettings {
   max_retries: number;
 }
 
-/**
- * An OpenVPN core a user can reach: what the dashboard needs to offer that core's profile.
- */
-export interface OpenVPNCoreRef {
-  id: number;
-  name: string;
-}
-
 export interface OpenVPNSettings {
   username?: string | null;
   password?: string | null;
@@ -2716,7 +2708,6 @@ export interface UserListItem {
   online_at?: string | null;
   subscription_url?: string;
   admin?: AdminBase | null;
-  openvpn_cores?: OpenVPNCoreRef[];
   hwid_count?: number | null;
 }
 
@@ -2761,7 +2752,6 @@ export interface UserResponse {
   online_at?: string | null;
   subscription_url?: string;
   admin?: AdminBase | null;
-  openvpn_cores?: OpenVPNCoreRef[];
 }
 
 /**

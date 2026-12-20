@@ -12,30 +12,27 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useClipboard } from '@/hooks/use-clipboard'
 import {
+  buildSubscriptionDialogItems,
   downloadTextFile,
   encodeSubscriptionContentToBase64,
-  extractAddressFromConfigUrl,
-  extractNameFromConfigUrl,
   fetchUserSubscriptionContent,
   getWireGuardDownloadPayload,
   prepareSubscriptionContentForCopy,
   resolveSubscriptionQrUrl,
+  type SubscriptionDialogItem,
 } from '@/utils/subscription-config'
-import { parseTelegramProxyLink } from '@/utils/telegram-proxy-link'
 
 interface SubscriptionModalProps {
   open?: boolean
   subscribeUrl: string | null
   userId: number
   username: string
+  /** The user's OpenVPN link, the zip of every profile; empty for a user without OpenVPN, who gets no entry. */
+  openVpnLink?: string
   onCloseModal: () => void
 }
 
-interface ConfigItem {
-  config: string
-  name: string
-  address: string | null
-}
+type ConfigItem = SubscriptionDialogItem
 
 type ConfigCopyMode = 'config' | 'base64'
 type ConfigQrMode = 'config' | 'uri'
@@ -48,7 +45,7 @@ interface CopiedConfigState {
 const CONFIGS_PER_PAGE = 5
 const LINKS_FETCH_TIMEOUT_MS = 8000
 
-const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl, userId, username, onCloseModal }) => {
+const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl, userId, username, openVpnLink, onCloseModal }) => {
   const isOpen = open ?? subscribeUrl !== null
   const { t } = useTranslation()
   const dir = useDirDetection()
@@ -76,23 +73,7 @@ const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl
 
     try {
       const text = await fetchUserSubscriptionContent(userId, 'links', LINKS_FETCH_TIMEOUT_MS)
-      const configLines = text.split('\n').filter(line => line.trim() !== '')
-
-      setConfigs(
-        configLines.map(config => {
-          const telegramProxy = parseTelegramProxyLink(config)
-          const fallbackName = !telegramProxy
-            ? t('subscriptionModal.unknownConfig', { defaultValue: 'Unknown Config' })
-            : telegramProxy.kind === 'webproxy'
-              ? t('subscriptionModal.telegramWebProxy', { defaultValue: 'Telegram WEB proxy' })
-              : t('subscriptionModal.telegramProxy', { defaultValue: 'Telegram proxy' })
-          return {
-            config,
-            name: extractNameFromConfigUrl(config) || fallbackName,
-            address: extractAddressFromConfigUrl(config),
-          }
-        }),
-      )
+      setConfigs(buildSubscriptionDialogItems(text, openVpnLink, t))
       setCurrentPage(0)
     } catch (err) {
       console.error('Failed to fetch configs:', err)
@@ -100,7 +81,7 @@ const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl
     } finally {
       setIsLoading(false)
     }
-  }, [subscribeUrl, userId, t])
+  }, [subscribeUrl, userId, openVpnLink, t])
 
   useEffect(() => {
     fetchConfigs()
@@ -203,6 +184,10 @@ const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl
 
   const selectedConfigWireGuardDownload = selectedConfigQR ? getWireGuardDownloadPayload(selectedConfigQR.config) : null
   const selectedConfigQrValue = selectedConfigWireGuardDownload && selectedConfigQrMode === 'config' ? selectedConfigWireGuardDownload.content : selectedConfigQR?.config || ''
+  // The OpenVPN entry's "config" is a link, so it is copied as one and named so.
+  const copyLabel = (item: ConfigItem) =>
+    item.isLink ? t('configActions.copyLink', { defaultValue: 'Copy link' }) : t('configActions.copyConfig', { defaultValue: 'Copy Config' })
+  const qrLabel = (item: ConfigItem) => t('configActions.qrCode', { defaultValue: 'QR code: {{name}}', name: item.name })
 
   return (
     <>
@@ -295,12 +280,19 @@ const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl
                               size="icon"
                               className="h-8 w-8"
                               onClick={() => handleCopyConfig(item.config)}
-                              title={t('configActions.copyConfig', { defaultValue: 'Copy Config' })}
-                              aria-label={t('configActions.copyConfig', { defaultValue: 'Copy Config' })}
+                              title={copyLabel(item)}
+                              aria-label={copyLabel(item)}
                             >
                               {copiedConfig?.config === item.config && copiedConfig?.mode === 'config' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleShowConfigQR(item)}>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => handleShowConfigQR(item)}
+                              title={qrLabel(item)}
+                              aria-label={qrLabel(item)}
+                            >
                               <QrCode className="h-4 w-4" />
                             </Button>
                           </div>
@@ -372,11 +364,17 @@ const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl
               <Button
                 variant="outline"
                 onClick={() => selectedConfigQR && handleCopyConfig(selectedConfigQR.config)}
-                className={cn('h-auto min-h-11 w-full gap-3 px-3 py-3 text-sm leading-tight whitespace-normal', isRTL ? 'flex-row-reverse text-right' : 'justify-start text-left')}
+                className={cn(
+                  'h-auto min-h-11 w-full gap-3 px-3 py-3 text-sm leading-tight whitespace-normal',
+                  selectedConfigQR?.isLink && 'sm:col-span-2',
+                  isRTL ? 'flex-row-reverse text-right' : 'justify-start text-left',
+                )}
               >
                 {copiedConfig?.config === selectedConfigQR?.config && copiedConfig?.mode === 'config' ? <Check className="h-4 w-4 shrink-0" /> : <Copy className="h-4 w-4 shrink-0" />}
-                {t('configActions.copyConfig', { defaultValue: 'Copy Config' })}
+                {selectedConfigQR && copyLabel(selectedConfigQR)}
               </Button>
+              {/* A link has no base64 form worth pasting anywhere. */}
+              {!selectedConfigQR?.isLink && (
               <Button
                 variant="outline"
                 onClick={() => selectedConfigQR && handleCopyConfig(selectedConfigQR.config, 'base64')}
@@ -385,6 +383,7 @@ const SubscriptionModal: FC<SubscriptionModalProps> = memo(({ open, subscribeUrl
                 {copiedConfig?.config === selectedConfigQR?.config && copiedConfig?.mode === 'base64' ? <Check className="h-4 w-4 shrink-0" /> : <Copy className="h-4 w-4 shrink-0" />}
                 {t('configActions.copyBase64', { defaultValue: 'Copy Base64' })}
               </Button>
+              )}
               {selectedConfigWireGuardDownload && (
                 <Button
                   variant="outline"
