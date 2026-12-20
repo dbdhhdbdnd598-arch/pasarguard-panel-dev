@@ -110,6 +110,24 @@ def test_every_row_has_download_copy_and_qr_reusing_the_pages_own_script(two_cor
     assert card.count("Download all (.zip)") == 1
 
 
+def test_the_all_rows_copy_link_is_the_one_openvpn_link_the_dashboard_copies(two_cores):
+    """The dashboard's one OpenVPN item copies <sub>/openvpn/all, absolute. The page's Download-all row must hand
+    out the very same URL, so a user gets the same zip whichever of the two they use."""
+    user = two_cores["user"]
+    card = _card(_page(user).text)
+
+    all_row = card[card.index("openvpn-all") :]
+    # The panel's subscription URL is a path; both the page and the dashboard resolve it against where they are served.
+    expected = f"http://testserver{user['subscription_url']}/openvpn/all"
+    # The row's copy button and its download anchor carry the same absolute link, and the button is named as the
+    # dashboard names its one OpenVPN item, so a user meets one name for the link in both places.
+    assert all_row.count(f'data-link="{expected}"') == 2
+    assert f'href="{expected}" download' in all_row
+    assert "Copy OpenVPN link" in all_row
+    # And it is the zip's link, not a core's file: no ?core= in the row.
+    assert "?core=" not in all_row
+
+
 def test_the_password_is_nowhere_on_the_page(two_cores):
     user = two_cores["user"]
     password = _stored_settings(user["id"])["password"]
