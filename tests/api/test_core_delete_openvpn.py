@@ -170,3 +170,16 @@ def test_deleting_an_xray_core_leaves_its_inbounds_and_hosts_behind(access_token
     assert _rows(ProxyHost, ProxyHost.id == host["id"])  # and so is its host
     assert _linked_inbound_tags(group["id"]) == {tag}
     delete_group(access_token, group["id"])
+
+
+def test_bulk_deleting_an_openvpn_core_removes_its_inbound_and_hosts_too(access_token, openvpn_with_host_and_group):
+    """The dashboard's "delete selected" takes the same path as the single delete."""
+    core, host, group = openvpn_with_host_and_group
+
+    response = client.post("/api/cores/bulk/delete", headers=auth_headers(access_token), json={"ids": [core["id"]]})
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert _rows(ProxyInbound, ProxyInbound.tag == TAG) == []
+    assert _rows(ProxyHost, ProxyHost.id == host["id"]) == []
+    assert _linked_inbound_tags(group["id"]) == set()
+    _cleanup(access_token, group)

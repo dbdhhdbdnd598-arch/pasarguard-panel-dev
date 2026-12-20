@@ -353,8 +353,7 @@ class CoreOperation(BaseOperation):
         db_core = await self.get_validated_core_config(db, core_id)
         was_wg = bool(wg_core_interfaces(db_core))
 
-        if db_core.type == CoreType.openvpn:
-            await self._remove_openvpn_inbounds(db, db_core)
+        await self._remove_openvpn_inbounds(db, [db_core])
 
         await remove_core_config(db, db_core)
         await core_manager.remove_core(db_core.id)
@@ -367,19 +366,23 @@ class CoreOperation(BaseOperation):
             await self._reconcile_wireguard(db)
         await self._refresh_hosts_from_db(db)
 
-    async def _remove_openvpn_inbounds(self, db: AsyncSession, db_core: CoreConfig) -> None:
-        """Take an OpenVPN core's inbound and hosts out with it.
+    async def _remove_openvpn_inbounds(self, db: AsyncSession, cores: list[CoreConfig]) -> None:
+        """Take OpenVPN cores' inbounds and hosts out with them.
 
         An OpenVPN instance is one server, so its tag is an inbound nothing else made. Left behind, the
         inbound and its hosts have no core to serve them and there is no API to remove them. A tag another
         core also declares is shared and stays. The group links go too, so no group keeps a dangling tag;
         the groups and their users are not this request's to delete. All of it is in the delete's own commit.
         """
-        own_tags = openvpn_core_tags([db_core])
+        openvpn = [core for core in cores if core.type == CoreType.openvpn]
+        if not openvpn:
+            return
+        removed_ids = {core.id for core in cores}
+        own_tags = openvpn_core_tags(openvpn)
         other_tags = {
             tag
             for core_id, core in (await core_manager.get_cores()).items()
-            if core_id != db_core.id
+            if core_id not in removed_ids
             for tag in core.inbounds
         }
         doomed = own_tags - other_tags
@@ -415,6 +418,8 @@ class CoreOperation(BaseOperation):
         core_ids = [c.id for c in db_cores_list]
         core_names = [c.name for c in db_cores_list]
         any_wg = any(wg_core_interfaces(c) for c in db_cores_list)
+
+        await self._remove_openvpn_inbounds(db, db_cores_list)
 
         # Batch delete using CRUD function
         await remove_cores(db, core_ids)
