@@ -184,6 +184,64 @@ def test_the_public_zip_is_the_same_zip(two_cores, access_token):
     assert public.content == _admin(access_token, user, "/all").content
 
 
+def test_the_public_zip_is_what_a_browser_downloads(two_cores):
+    """The one OpenVPN link the dashboard copies. Opened in a browser it must download, not display: the
+    disposition is `attachment`, the name is the user's, and the zip holds every core's file with every instance
+    of that core in it."""
+    user = two_cores["user"]
+    username = user["username"]
+
+    public = _public(user, "/all")
+
+    assert public.status_code == status.HTTP_200_OK, public.text[:200]
+    assert public.headers["content-disposition"] == f'attachment; filename="{username}-openvpn.zip"'
+    assert public.headers["content-type"].startswith("application/zip")
+    files = _unzip(public.content)
+    assert sorted(files) == [f"{username}-openvpn-core-a.ovpn", f"{username}-openvpn-core-b.ovpn"]
+    a, b = files[f"{username}-openvpn-core-a.ovpn"], files[f"{username}-openvpn-core-b.ovpn"]
+    # Each file holds all of its own core's instances, and only those: the two cores have two CAs.
+    assert re.findall(rb"^remote (\S+) (\d+) (udp|tcp)$", a, re.MULTILINE) == [
+        (b"198.51.100.7", b"1194", b"udp"),
+        (b"198.51.100.8", b"443", b"tcp"),
+    ]
+    assert re.findall(rb"^remote (\S+) (\d+) (udp|tcp)$", b, re.MULTILINE) == [(b"203.0.113.9", b"1195", b"udp")]
+    assert _ca(a) != _ca(b)
+    stored = _stored_settings(user["id"])
+    credentials = f"<auth-user-pass>\n{stored['username']}\n{stored['password']}\n</auth-user-pass>\n".encode()
+    for profile in (a, b):
+        assert profile.count(b"<ca>") == 1 and profile.count(b"<tls-crypt>") == 1
+        assert profile.endswith(credentials)
+
+
+def test_the_public_zip_of_a_user_with_one_core_holds_one_file(access_token):
+    clear_sub_config_cache()
+    core = _openvpn_core(
+        access_token, "Only Core", [{"tag": UDP, "protocol": "udp", "port": 1194, "network": "10.8.0.0/24"}]
+    )
+    host = _host(access_token, UDP, 1194)
+    group = create_group(access_token, inbound_tags=[UDP])
+    user = create_user(access_token, group_ids=[group["id"]])
+    try:
+        public = _public(user, "/all")
+        assert public.status_code == status.HTTP_200_OK
+        assert public.headers["content-disposition"] == f'attachment; filename="{user["username"]}-openvpn.zip"'
+        assert list(_unzip(public.content)) == [f"{user['username']}-openvpn-only-core.ovpn"]
+    finally:
+        clear_sub_config_cache()
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
+        delete_core(access_token, core["id"])
+
+
+def test_the_public_zip_never_displays_inline(two_cores):
+    """/openvpn stays `inline` for an app that imports it; the zip a browser opens is `attachment`."""
+    profile = _public(two_cores["user"])
+    assert profile.headers["content-disposition"].startswith("inline;")
+
+    assert _public(two_cores["user"], "/all").headers["content-disposition"].startswith("attachment;")
+
+
 def test_a_user_with_one_core_gets_a_zip_of_one_file(access_token):
     clear_sub_config_cache()
     core = _openvpn_core(
