@@ -102,6 +102,38 @@ def node_contract_from_source() -> dict:
     }
 
 
+# --- the node before 2e7debc: the server-side settings did not exist, and the node refuses any field it
+# does not know ("json: unknown field \"client_to_client\""). A node the client installed from the release
+# before that commit is still out there, so what the panel sends must also pass THIS.
+NODE_FIELDS_BEFORE_SERVER_SETTINGS = frozenset(
+    {
+        "tag",
+        "protocol",
+        "port",
+        "network",
+        "cipher",
+        "auth",
+        "keepalive",
+        "max_clients",
+        "dns_servers",
+        "redirect_gateway",
+        "tun_mtu",
+    }
+)
+
+
+def old_node_accepts_config(config: dict) -> str:
+    """``""`` when a node from before the server-side settings would accept the config: only the unknown
+    fields matter here, the rest was validated the same way then."""
+    if not isinstance(config, dict) or not isinstance(config.get("instances"), list):
+        return "not a config"
+    for index, inst in enumerate(config["instances"]):
+        unknown = set(inst) - NODE_FIELDS_BEFORE_SERVER_SETTINGS
+        if unknown:
+            return f"openvpn config: json: unknown field {min(unknown)!r}"
+    return ""
+
+
 def node_accepts_config(config: dict) -> str:
     """Apply the node's validation rules to a panel config; ``""`` when the node would accept it.
 

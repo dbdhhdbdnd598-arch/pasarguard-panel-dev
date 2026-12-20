@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from app.core.openvpn import (
+    _UNSET_SERVER_SETTINGS,
     ALLOWED_AUTHS,
     ALLOWED_CIPHERS,
     ALLOWED_TLS_GROUPS,
@@ -32,7 +33,12 @@ from app.core.openvpn import (
 )
 from app.db.models import CoreType
 from app.models.protocol import ProxyProtocol
-from tests.openvpn_node_contract import NODE_ALLOWED_AUTHS, NODE_ALLOWED_CIPHERS, node_accepts_config
+from tests.openvpn_node_contract import (
+    NODE_ALLOWED_AUTHS,
+    NODE_ALLOWED_CIPHERS,
+    node_accepts_config,
+    old_node_accepts_config,
+)
 
 _PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----\n.*?-----END CERTIFICATE-----\n", re.DOTALL)
 _PEM_KEY = re.compile(r"-----BEGIN (?:EC )?PRIVATE KEY-----\n.*?-----END (?:EC )?PRIVATE KEY-----\n", re.DOTALL)
@@ -578,7 +584,14 @@ class TestNodeConfig:
         sent = json.loads(node_config(core, store))
         stored = json.loads(core.to_str())
 
-        assert {k: v for k, v in sent.items() if k != "pki"} == {k: v for k, v in stored.items() if k != "pki"}
+        # ...and the server-side settings the admin left alone are not sent (see
+        # test_a_node_from_before_the_server_settings_accepts_what_an_untouched_core_sends).
+        assert {k: v for k, v in sent.items() if k != "pki" and k != "instances"} == {
+            k: v for k, v in stored.items() if k != "pki" and k != "instances"
+        }
+        for sent_instance, stored_instance in zip(sent["instances"], stored["instances"], strict=True):
+            assert sent_instance == {k: v for k, v in stored_instance.items() if k in sent_instance}
+            assert set(stored_instance) - set(sent_instance) <= set(_UNSET_SERVER_SETTINGS)
         assert sent["pki"] | {"server_key": stored["pki"]["server_key"]} == stored["pki"]
 
     async def test_nothing_but_the_server_key_is_unsealed(self, store):
@@ -593,3 +606,54 @@ class TestNodeConfig:
 
         with pytest.raises(SealedKeyError, match="cannot be opened"):
             node_config(core, OpenVPNKeyStore("b" * 64))
+
+    # --- a node from before the server-side settings (2e7debc) must still be startable ---
+
+    async def test_a_node_from_before_the_server_settings_accepts_what_an_untouched_core_sends(self, store):
+        """The client installed a node from the earlier release and then upgraded only the panel: its
+        node refuses a field it does not know, so a core nobody touched sends none of the new ones."""
+        core = OpenVPNConfig(_config(pki=_sealed_pki(store)))
+
+        sent = json.loads(node_config(core, store))
+
+        assert old_node_accepts_config(sent) == ""
+        assert node_accepts_config(sent) == ""
+        for field in (
+            "client_to_client",
+            "tcp_nodelay",
+            "reneg_sec",
+            "sndbuf",
+            "rcvbuf",
+            "verb",
+            "tls_version_min",
+            "tls_groups",
+        ):
+            assert field not in sent["instances"][0], field
+
+    async def test_a_server_setting_the_admin_did_set_is_sent(self, store):
+        """A setting the admin chose is the point of the feature: it is sent, and a node too old for it
+        says so in its own words rather than being sent something behind the admin's back."""
+        core = OpenVPNConfig(
+            _config([_instance(reneg_sec=7200, tcp_nodelay=False, tls_groups=["X25519"])], pki=_sealed_pki(store))
+        )
+
+        sent = json.loads(node_config(core, store))
+
+        assert sent["instances"][0]["reneg_sec"] == 7200
+        assert sent["instances"][0]["tcp_nodelay"] is False
+        assert sent["instances"][0]["tls_groups"] == ["X25519"]
+        assert node_accepts_config(sent) == ""
+        assert old_node_accepts_config(sent).startswith("openvpn config: json: unknown field")
+        assert "reneg_sec" in old_node_accepts_config(sent)
+
+    async def test_turning_tcp_nodelay_off_is_sent_and_leaving_it_alone_is_not(self, store):
+        """tcp-nodelay is on by default on the new node, and not a directive at all on the old one. Left
+        alone it is not sent, so both nodes do what they do; turned off it is sent, so the new node stops
+        writing it."""
+        untouched = json.loads(node_config(OpenVPNConfig(_config(pki=_sealed_pki(store))), store))
+        turned_off = json.loads(
+            node_config(OpenVPNConfig(_config([_instance(tcp_nodelay=False)], pki=_sealed_pki(store))), store)
+        )
+
+        assert "tcp_nodelay" not in untouched["instances"][0]
+        assert turned_off["instances"][0]["tcp_nodelay"] is False

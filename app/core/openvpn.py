@@ -608,4 +608,26 @@ def node_config(core: OpenVPNConfig, key_store: OpenVPNKeyStore) -> str:
     """
     config = dict(core)
     config["pki"] = {**config["pki"], "server_key": key_store.open(config["pki"]["server_key"])}
+    config["instances"] = [_without_unset_server_settings(instance) for instance in config["instances"]]
     return json.dumps(config)
+
+
+# The value each server-side setting is stored at when the admin left it alone. A setting at that value is
+# left out of what is sent to the node: a node from before 2e7debc refuses a field it does not know
+# ("json: unknown field \"client_to_client\""), and the node after it does the same for a field that is
+# absent as for one sent at its default. So a core nobody touched starts on both, and the moment the
+# admin sets a setting it is sent, and a node too old for it says so in its own words.
+_UNSET_SERVER_SETTINGS = {
+    "client_to_client": False,
+    "tcp_nodelay": None,
+    "reneg_sec": 0,
+    "sndbuf": 0,
+    "rcvbuf": 0,
+    "verb": 0,
+    "tls_version_min": "",
+    "tls_groups": [],
+}
+
+
+def _without_unset_server_settings(instance: dict) -> dict:
+    return {field: value for field, value in instance.items() if value != _UNSET_SERVER_SETTINGS.get(field, object())}
