@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from app.subscription.openvpn import INLINE_VARIANT, OpenVPNConfiguration, openvpn_core_profiles, profile_file_stem
+from app.subscription.openvpn import OpenVPNConfiguration, openvpn_core_profiles, profile_file_stem
 from tests.test_openvpn_subscription import CA, TLS_CRYPT, _inbound, _settings
 
 

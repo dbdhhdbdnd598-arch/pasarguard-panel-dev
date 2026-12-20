@@ -5,10 +5,10 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import { type UseEditFormValues, openVpnSettingsToForm } from '@/features/users/forms/user-form'
 import { useActiveNextPlanById, useGetCurrentAdmin, useRemoveUserById, useResetUserDataUsageById, useRevokeUserSubscriptionById, UserResponse } from '@/service/api'
 import { useQueryClient } from '@tanstack/react-query'
-import { Cat, Check, Copy, EllipsisVertical, Fingerprint, GlobeLock, Hash, Link, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
+import { Cat, Check, Copy, EllipsisVertical, FileArchive, Fingerprint, GlobeLock, Hash, Link, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
 import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
 import { Code, Download } from 'lucide-react'
-import { FC, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { FC, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -16,6 +16,7 @@ import { CopyButton } from '@/components/common/copy-button'
 import { bytesToFormGigabytes } from '@/utils/formatByte'
 import { normalizeDatePickerValueForEditForm } from '@/utils/userEditDateUtils'
 import SubscriptionModal from '@/features/subscriptions/dialogs/subscription-modal.lazy'
+import QRCodeModal from '@/features/bulk/dialogs/qrcode-modal'
 import SetOwnerModal from '@/features/users/dialogs/set-owner-modal'
 import UsageModal from '@/features/users/dialogs/usage-modal.lazy'
 import UserModal from '@/features/users/dialogs/user-modal.lazy'
@@ -25,7 +26,7 @@ import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { invalidateUserMetricsQueries, removeUserFromUsersCache, upsertUserInUsersCache } from '@/utils/usersCache'
-import { buildOpenVpnDownloadFileName, buildOpenVpnProfileUrl, buildSubscriptionFormatUrl, canDownloadOpenVpnConfig, fetchSubscriptionBlobFromUrl, fetchUserOpenVpnConfig, fetchUserSubscriptionContent, resolveSubscriptionPublicUrl, type SubscriptionContentFormat } from '@/utils/subscription-config'
+import { buildOpenVpnDownloadFileName, buildOpenVpnZipFileName, buildSubscriptionFormatUrl, canDownloadOpenVpnConfig, fetchSubscriptionBlobFromUrl, fetchUserOpenVpnConfig, fetchUserSubscriptionContent, openVpnMenuItems, resolveSubscriptionPublicUrl, type OpenVpnMenuItem, type SubscriptionContentFormat } from '@/utils/subscription-config'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 
 type ActionButtonsProps = {
@@ -54,6 +55,8 @@ type ActionButtonsModalState = {
   isSubscriptionClientsModalOpen: boolean
   isHwidsModalOpen: boolean
   isUserAllIPsModalOpen: boolean
+  // The QR of an OpenVPN link (a core's file or the zip), shown in the dashboard's QR modal.
+  openVpnQr: { url: string; caption: string } | null
 }
 
 const actionButtonsModalStateStore = new Map<number, ActionButtonsModalState>()
@@ -76,6 +79,7 @@ const createDefaultModalState = (user: UserResponse): ActionButtonsModalState =>
   isSubscriptionClientsModalOpen: false,
   isHwidsModalOpen: false,
   isUserAllIPsModalOpen: false,
+  openVpnQr: null,
 })
 
 const hasOpenModal = (state: ActionButtonsModalState) =>
@@ -88,7 +92,8 @@ const hasOpenModal = (state: ActionButtonsModalState) =>
   state.isActiveNextPlanModalOpen ||
   state.isSubscriptionClientsModalOpen ||
   state.isHwidsModalOpen ||
-  state.isUserAllIPsModalOpen
+  state.isUserAllIPsModalOpen ||
+  state.openVpnQr !== null
 
 const notifyGlobalListeners = () => {
   actionButtonsGlobalStateVersion += 1
@@ -239,6 +244,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     isSubscriptionClientsModalOpen,
     isHwidsModalOpen,
     isUserAllIPsModalOpen,
+    openVpnQr,
   } = modalState
 
   const setDeleteDialogOpen = useCallback((value: boolean) => setModalState({ isDeleteDialogOpen: value }), [setModalState])
@@ -315,7 +321,33 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   const subscriptionPublicUrl = useMemo(() => resolveSubscriptionPublicUrl(user.subscription_url), [user.subscription_url])
   // The OpenVPN actions need users:read: the link carries the user's credentials to whoever opens it.
   const hasOpenVpnConfig = canReadUsers && canDownloadOpenVpnConfig(user)
-  const openVpnProfileUrl = useMemo(() => buildOpenVpnProfileUrl(user.subscription_url, window.location.origin), [user.subscription_url])
+  // Per core: that core's .ovpn, then the zip of every core, each with Download, Copy link and QR.
+  const openVpnItems = useMemo<OpenVpnMenuItem[]>(
+    () => (hasOpenVpnConfig ? openVpnMenuItems(user.subscription_url, user.openvpn_cores, window.location.origin) : []),
+    [hasOpenVpnConfig, user.subscription_url, user.openvpn_cores],
+  )
+
+// What the OpenVPN menu calls an item. Each t() carries its English default, as the dashboard's locale scan
+// requires; a core's items name the core so an admin can tell them apart at a glance.
+const openVpnItemLabel = (item: OpenVpnMenuItem): string => {
+  const core = item.core?.name ?? ''
+  switch (item.kind) {
+    case 'copy-link':
+      return item.core
+        ? t('usersTable.openVpnCopyCore', { core, defaultValue: 'Copy link: {{core}}' })
+        : item.url.endsWith('/all')
+          ? t('usersTable.openVpnCopyAll', { defaultValue: 'Copy link: all cores (.zip)' })
+          : t('usersTable.copyOpenVpnLink', { defaultValue: 'Copy OpenVPN link' })
+    case 'download':
+      return t('usersTable.openVpnDownloadCore', { core, defaultValue: 'Download {{core}} (.ovpn)' })
+    case 'download-all':
+      return t('usersTable.openVpnDownloadAll', { defaultValue: 'Download all (.zip)' })
+    case 'qr':
+      return item.core
+        ? t('usersTable.openVpnQrCore', { core, defaultValue: 'QR code: {{core}}' })
+        : t('usersTable.openVpnQrAll', { defaultValue: 'QR code: all cores (.zip)' })
+  }
+}
 
   const subscribeLinks = useMemo<SubscribeLink[]>(() => {
     if (!user.subscription_url) return []
@@ -573,14 +605,28 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     }
   }
 
-  // Served to the signed-in admin, not through the public subscription link: the profile holds the user's password.
-  const handleOpenVpnDownload = async () => {
+  // A profile is fetched through the signed-in admin API (it carries the user's password), under the name the
+  // panel gives it; the link copied or shown as a QR is the public subscription one, which an app fetches itself.
+  const handleOpenVpnItem = async (item: OpenVpnMenuItem) => {
+    if (item.kind === 'copy-link') {
+      if (await copy(item.url)) {
+        toast.success(t('usersTable.openVpnLinkCopied', { defaultValue: 'OpenVPN link copied to clipboard' }))
+      } else {
+        toast.error(t('copyFailed', { defaultValue: 'Failed to copy content' }))
+      }
+      return
+    }
+    if (item.kind === 'qr') {
+      setModalState({ openVpnQr: { url: item.url, caption: openVpnItemLabel(item) } })
+      return
+    }
     try {
-      const blob = await fetchUserOpenVpnConfig(user.id)
+      const suffix = item.kind === 'download-all' ? '/all' : `?core=${item.core?.id}`
+      const blob = await fetchUserOpenVpnConfig(user.id, suffix)
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = buildOpenVpnDownloadFileName(user.username)
+      a.download = item.kind === 'download-all' ? buildOpenVpnZipFileName(user.username) : buildOpenVpnDownloadFileName(user.username, item.core?.name)
       document.body.appendChild(a)
       a.click()
       window.URL.revokeObjectURL(url)
@@ -588,15 +634,6 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
       toast.success(t('usersTable.downloadStarted', { defaultValue: 'Download started' }))
     } catch {
       toast.error(t('downloadFailed', { defaultValue: 'Failed to download config' }))
-    }
-  }
-
-  // The link to paste into OpenVPN Connect's "URL" field: the public subscription URL, which the app fetches itself.
-  const handleCopyOpenVpnLink = async () => {
-    if (await copy(openVpnProfileUrl)) {
-      toast.success(t('usersTable.openVpnLinkCopied', { defaultValue: 'OpenVPN link copied to clipboard' }))
-    } else {
-      toast.error(t('copyFailed', { defaultValue: 'Failed to copy content' }))
     }
   }
 
@@ -638,18 +675,27 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
                       {item.protocol}
                     </DropdownMenuItem>
                   ))}
-                  {hasOpenVpnConfig && (
+                  {openVpnItems.length > 0 && <DropdownMenuSeparator />}
+                  {openVpnItems.length > 0 && (
                     <>
-                      <DropdownMenuItem onClick={handleOpenVpnDownload}>
-                        <Download className="mr-2 h-4 w-4" />
-                        {t('usersTable.downloadOpenVpn', { defaultValue: 'Download OpenVPN (.ovpn)' })}
-                      </DropdownMenuItem>
-                      {openVpnProfileUrl && (
-                        <DropdownMenuItem onClick={handleCopyOpenVpnLink}>
-                          <Link className="mr-2 h-4 w-4" />
-                          {t('usersTable.copyOpenVpnLink', { defaultValue: 'Copy OpenVPN link' })}
-                        </DropdownMenuItem>
-                      )}
+                      {openVpnItems.map((item, index) => (
+                        <Fragment key={`${item.kind}-${item.core?.id ?? 'all'}-${index}`}>
+                          {/* A rule before each core's row and before the zip, so several cores read as several groups. */}
+                          {index > 0 && item.kind !== 'copy-link' && item.kind !== 'qr' && <DropdownMenuSeparator />}
+                          <DropdownMenuItem onClick={() => handleOpenVpnItem(item)}>
+                            {item.kind === 'download-all' ? (
+                              <FileArchive className="mr-2 h-4 w-4" />
+                            ) : item.kind === 'qr' ? (
+                              <QrCode className="mr-2 h-4 w-4" />
+                            ) : item.kind === 'download' ? (
+                              <Download className="mr-2 h-4 w-4" />
+                            ) : (
+                              <Link className="mr-2 h-4 w-4" />
+                            )}
+                            {openVpnItemLabel(item)}
+                          </DropdownMenuItem>
+                        </Fragment>
+                      ))}
                     </>
                   )}
                 </DropdownMenuContent>
@@ -769,6 +815,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
         <div className="contents" onClick={e => e.stopPropagation()}>
           {/* Subscription Modal */}
           {subscribeUrl && <SubscriptionModal open={showSubscriptionModal} subscribeUrl={subscribeUrl} userId={user.id} username={user.username} onCloseModal={onCloseSubscriptionModal} />}
+          <QRCodeModal subscribeUrl={openVpnQr?.url ?? null} username={user.username} caption={openVpnQr?.caption} onCloseModal={() => setModalState({ openVpnQr: null })} />
 
           {/* Active Next Plan Confirm Dialog */}
           <AlertDialog open={isActiveNextPlanModalOpen} onOpenChange={setIsActiveNextPlanModalOpen}>

@@ -38,9 +38,66 @@ export const canDownloadOpenVpnConfig = (user: unknown) => {
   return typeof settings === 'object' && settings !== null && typeof username === 'string' && username.trim() !== ''
 }
 
-/** The default download: one `<username>-openvpn.ovpn`, with characters no file system accepts replaced. */
-export const buildOpenVpnDownloadFileName = (username: string) => {
+/**
+ * The download's file name: one `<username>-openvpn.ovpn`, with characters no file system accepts replaced.
+ * With a core, that core's file, `<username>-openvpn-<core>.ovpn`, the core's name made a slug; a name that
+ * keeps nothing of a file name falls back to the bare form.
+ */
+export const buildOpenVpnDownloadFileName = (username: string, coreName?: string) => {
   // Whitespace becomes a hyphen, which can leave one at either end; the WireGuard helper keeps those, so they are trimmed here.
   const name = sanitizeFileNameSegment(username).replace(/^-+|-+$/g, '')
+  // The core's name is a slug the way the panel makes it: lower case, ASCII letters, digits and _ . - only,
+  // so the file the browser saves carries the name the panel sends in the Content-Disposition.
+  if (coreName) return `${name || 'openvpn'}-openvpn-${coreSlug(coreName)}.ovpn`
   return name ? `${name}-openvpn.ovpn` : 'openvpn.ovpn'
 }
+
+/** A core's name as the panel makes it a slug: lower case, ASCII letters, digits and _ . - only, or "openvpn". */
+const coreSlug = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '') || 'openvpn'
+
+/** One core's `.ovpn`, by the core's id, on the public subscription URL: what the per-core links point at. */
+export const buildOpenVpnCoreUrl = (subscribeUrl: string | null | undefined, coreId: number, origin: string) => {
+  const profileUrl = buildOpenVpnProfileUrl(subscribeUrl, origin)
+  return profileUrl ? `${profileUrl}?core=${coreId}` : ''
+}
+
+/** The zip holding one `.ovpn` per core the user can reach. */
+export const buildOpenVpnAllUrl = (subscribeUrl: string | null | undefined, origin: string) => {
+  const profileUrl = buildOpenVpnProfileUrl(subscribeUrl, origin)
+  return profileUrl ? `${profileUrl}/all` : ''
+}
+
+export type OpenVpnMenuItem = {
+  /** The bare link, or a core's file, or the zip of every core. */
+  kind: 'copy-link' | 'download' | 'qr' | 'download-all'
+  url: string
+  /** Set for a core's file; the bare link and the zip have none. */
+  core?: { id: number; name: string }
+}
+
+/**
+ * The OpenVPN items of a user's menu, in the order they are shown: the bare link first, since it is what
+ * OpenVPN Connect imports; then each core with Download, Copy link and QR; then the zip of every core with
+ * the same three. `cores` are the cores the panel says the user can reach, in its order. No core to reach is
+ * no OpenVPN access, so nothing is offered.
+ */
+export const openVpnMenuItems = (subscribeUrl: string | null | undefined, cores: { id: number; name: string }[] | undefined, origin = '') => {
+  if (!subscribeUrl || !cores?.length) return []
+  const items: OpenVpnMenuItem[] = []
+  const bare = buildOpenVpnProfileUrl(subscribeUrl, origin)
+  if (bare) items.push({ kind: 'copy-link', url: bare })
+  for (const core of cores) {
+    const url = buildOpenVpnCoreUrl(subscribeUrl, core.id, origin)
+    items.push({ kind: 'download', url, core }, { kind: 'copy-link', url, core }, { kind: 'qr', url, core })
+  }
+  const all = buildOpenVpnAllUrl(subscribeUrl, origin)
+  items.push({ kind: 'download-all', url: all }, { kind: 'copy-link', url: all }, { kind: 'qr', url: all })
+  return items
+}
+
+export const buildOpenVpnZipFileName = (username: string) => `${sanitizeFileNameSegment(username).replace(/^-+|-+$/g, '') || 'openvpn'}-openvpn.zip`

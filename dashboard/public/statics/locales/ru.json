@@ -4178,8 +4178,13 @@
     "activeNextPlanPrompt": "Вы уверены, что хотите активировать следующий план для «{{name}}»?",
     "activeNextPlanSubmit": "Активировать следующий план",
     "downloadStarted": "Загрузка началась",
-    "downloadOpenVpn": "Скачать OpenVPN (.ovpn)",
     "copyOpenVpnLink": "Скопировать ссылку OpenVPN",
+    "openVpnDownloadCore": "Скачать {{core}} (.ovpn)",
+    "openVpnCopyCore": "Скопировать ссылку: {{core}}",
+    "openVpnQrCore": "QR-код: {{core}}",
+    "openVpnDownloadAll": "Скачать всё (.zip)",
+    "openVpnCopyAll": "Скопировать ссылку: все серверы (.zip)",
+    "openVpnQrAll": "QR-код: все серверы (.zip)",
     "openVpnLinkCopied": "Ссылка OpenVPN скопирована в буфер обмена"
   },
   "setOwnerModal": {

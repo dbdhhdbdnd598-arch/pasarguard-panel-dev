@@ -27,7 +27,6 @@ PROFILE_MEDIA_TYPE = "application/x-openvpn-profile"
 UDP, TCP = "ovpn-udp", "ovpn-tcp"
 
 
-
 def _host(access_token: str, tag: str, port: int, address: str = HOST) -> dict:
     response = client.post(
         "/api/host/",
@@ -292,7 +291,9 @@ def test_the_user_response_names_each_core_the_user_can_reach(two_cores, access_
 
 def test_a_core_the_user_cannot_reach_is_not_named(two_cores, access_token):
     user = two_cores["user"]
-    other = _openvpn_core(access_token, "Core C", [{"tag": "ovpn-udp-c", "protocol": "udp", "port": 1196, "network": "10.8.2.0/24"}])
+    other = _openvpn_core(
+        access_token, "Core C", [{"tag": "ovpn-udp-c", "protocol": "udp", "port": 1196, "network": "10.8.2.0/24"}]
+    )
     try:
         shown = client.get(f"/api/user/by-id/{user['id']}", headers=auth_headers(access_token)).json()
         assert {c["id"] for c in shown["openvpn_cores"]} == {two_cores["core_a"]["id"], two_cores["core_b"]["id"]}
