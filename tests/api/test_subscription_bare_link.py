@@ -399,9 +399,15 @@ def test_the_suffixed_openvpn_paths_are_unchanged(openvpn_rule, openvpn_tcp_setu
 # --- the admin's rules still win ---
 
 
-def test_an_admin_rule_that_matches_first_still_wins(openvpn_rule, openvpn_tcp_setup):
-    """The admin puts their own rule before the OpenVPN one: it is honoured, the profile is not served."""
+@pytest.fixture
+def admin_rule_first(openvpn_rule):
+    """The admin puts their own rule for OpenVPN Connect before the default one. It changes the served rules,
+    so it runs before anything loads them."""
     openvpn_rule["subscription"]["rules"].insert(0, {"pattern": "^OpenVPN Connect/", "target": "links"})
+    return openvpn_rule
+
+
+def test_an_admin_rule_that_matches_first_still_wins(admin_rule_first, openvpn_tcp_setup):
     user, _ = openvpn_tcp_setup
 
     response = _bare(user, "OpenVPN Connect/3.10 (Android)")
@@ -411,20 +417,15 @@ def test_an_admin_rule_that_matches_first_still_wins(openvpn_rule, openvpn_tcp_s
     assert "openvpn" not in response.text.lower()
 
 
-def test_the_openvpn_rule_turned_to_block_by_the_admin_refuses_the_app(openvpn_rule, openvpn_tcp_setup):
+@pytest.fixture
+def openvpn_blocked(openvpn_rule):
     openvpn_rule["subscription"]["rules"][0]["target"] = "block"
+    return openvpn_rule
+
+
+def test_the_openvpn_rule_turned_to_block_by_the_admin_refuses_the_app(openvpn_blocked, openvpn_tcp_setup):
     user, _ = openvpn_tcp_setup
 
     response = _bare(user, "OpenVPN Connect/3.10 (Android)")
 
     assert response.status_code == status.HTTP_406_NOT_ACCEPTABLE
-
-
-def test_without_the_rule_openvpn_connect_falls_through_to_the_catch_all(openvpn_tcp_setup):
-    """The behaviour this change replaces: with no OpenVPN rule the app is served links_base64, which it cannot import."""
-    user, _ = openvpn_tcp_setup
-
-    response = _bare(user, "OpenVPN Connect/3.10 (Android)")
-
-    assert response.headers["content-type"].startswith("text/plain")
-    assert "openvpn" not in response.text.lower()

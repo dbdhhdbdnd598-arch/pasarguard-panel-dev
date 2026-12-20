@@ -3,7 +3,7 @@ from datetime import UTC, datetime as dt
 from json import dumps as json_dumps
 from typing import Any, ClassVar
 
-from fastapi import Response
+from fastapi import HTTPException, Response, status
 from fastapi.responses import HTMLResponse
 
 from app.core.host_preferences import drop_disallowed_preferences
@@ -37,10 +37,13 @@ from app.subscription.share import (
     setup_format_variables,
 )
 from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_settings
+from app.utils.logger import get_logger
 from app.utils.performance import phase
 
 from . import BaseOperation
 from .user import UserOperation
+
+logger = get_logger("subscription-operation")
 
 client_config = {
     ConfigFormat.clash_meta: {
@@ -380,6 +383,27 @@ class SubscriptionOperation(BaseOperation):
         SPLIT_VARIANT: "application/zip",
     }
 
+    async def fetch_bare_openvpn(self, user: UsersResponseWithInbounds) -> Response:
+        """What an OpenVPN app gets from the bare subscription link: the same response as `/openvpn`, over udp,
+        or over tcp for a user whose only OpenVPN host is the tcp one.
+
+        A user with no OpenVPN access gets 404 as plain text: the panel's JSON error would reach the app as an
+        import failure carrying a detail it cannot read.
+        """
+        credentials = user.proxy_settings.openvpn
+        if credentials.username and credentials.password:
+            for transport in OPENVPN_TRANSPORTS:
+                try:
+                    return await self.fetch_openvpn(user, transport=transport)
+                except HTTPException as exc:
+                    if exc.status_code != status.HTTP_404_NOT_FOUND:
+                        raise
+        return Response(
+            "No OpenVPN access: this subscription has no OpenVPN profile to import.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            media_type="text/plain",
+        )
+
     @staticmethod
     def download_file_stem(filename: str) -> str:
         """A file name that cannot break the Content-Disposition header it goes into.
@@ -543,6 +567,13 @@ class SubscriptionOperation(BaseOperation):
         """
         sub_settings: SubSettings = await subscription_settings()
         matched_rule = self.detect_client_rule(user_agent, sub_settings.rules)
+        # An app's user agent is the only thing a subscription rule can recognise it by, and VPN apps are
+        # less documented than proxy clients; this line is how an unrecognised one is identified.
+        logger.debug(
+            "subscription request user agent %r matched rule %s",
+            user_agent[:200],
+            matched_rule.pattern if matched_rule else None,
+        )
         wireguard_fast = (
             "text/html" not in accept_header
             and matched_rule is not None
@@ -584,6 +615,8 @@ class SubscriptionOperation(BaseOperation):
             client_type = matched_rule.target if matched_rule else None
             if client_type == ConfigFormat.block or not client_type:
                 await self.raise_error(message="Client not supported", code=406)
+            if client_type == ConfigFormat.openvpn and not sub_settings.manual_sub_request.openvpn:
+                await self.raise_error(message="Client not supported", code=406)
             await self.validate_and_register_hwid(
                 db,
                 db_user.id,
@@ -597,6 +630,10 @@ class SubscriptionOperation(BaseOperation):
 
             # Update user subscription info
             await user_sub_update(db, db_user.id, user_agent, ip=ip, hwid=x_hwid)
+            if client_type == ConfigFormat.openvpn:
+                # An OpenVPN app imports a profile, not a subscription: it gets the file the /openvpn path serves.
+                with phase("subscription.render"):
+                    return await self.fetch_bare_openvpn(user)
             with phase("subscription.render"):
                 conf, media_type = await self.fetch_config(user, client_type)
 
@@ -863,6 +900,11 @@ class SubscriptionOperation(BaseOperation):
             client_type = matched_rule.target if matched_rule else None
             if client_type == ConfigFormat.block or not client_type:
                 await self.raise_error(message="Client not supported", code=406)
+            if client_type == ConfigFormat.openvpn:
+                credentials = user.proxy_settings.openvpn
+                # What the GET answers for a user with no OpenVPN access.
+                if not (credentials.username and credentials.password):
+                    await self.raise_error(message="Not Found", code=404)
 
             # If disable_sub_template is True and it's a browser request, use inline to view instead of download
             inline_view = sub_settings.disable_sub_template and is_browser_request
