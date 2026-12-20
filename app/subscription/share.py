@@ -36,6 +36,7 @@ from . import (
     WireGuardConfiguration,
     XrayConfiguration,
 )
+from .openvpn import INLINE_VARIANT
 
 SERVER_IP = "127.0.0.1"
 SERVER_IPV6 = "[::1]"
@@ -93,14 +94,25 @@ def _build_subscription_config(
         return OutlineConfiguration()
     if config_format == "wireguard":
         return WireGuardConfiguration()
-    if config_format == "openvpn":
-        return OpenVPNConfiguration()
+    if config_format.startswith("openvpn"):
+        return OpenVPNConfiguration(*_openvpn_render_options(config_format))
     if config_format == "xray":
         return XrayConfiguration(
             xray_template_content=client_templates["XRAY_SUBSCRIPTION_TEMPLATE"],
             **common_kwargs,
         )
     return None
+
+
+def _openvpn_render_options(config_format: str) -> tuple[str, str]:
+    """The variant and transport an OpenVPN render format names: ``openvpn[-<transport>][:<variant>]``.
+
+    The format string is also the cache key, so the one-file profile and the zip of the same user never
+    share an entry.
+    """
+    name, _, variant = config_format.partition(":")
+    transport = name.removeprefix("openvpn").removeprefix("-") or "udp"
+    return (variant or INLINE_VARIANT), transport
 
 
 async def generate_subscription(

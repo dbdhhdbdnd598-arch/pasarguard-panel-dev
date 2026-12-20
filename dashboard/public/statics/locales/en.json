@@ -4265,7 +4265,9 @@
     "activeNextPlanPrompt": "Are you sure you want to activate next plan for «{{name}}»?",
     "activeNextPlanSubmit": "Activate Next Plan",
     "downloadStarted": "Download started",
-    "downloadOpenVpn": "Download OpenVPN (.zip)"
+    "downloadOpenVpn": "Download OpenVPN (.ovpn)",
+    "copyOpenVpnLink": "Copy OpenVPN link",
+    "openVpnLinkCopied": "OpenVPN link copied to clipboard"
   },
   "setOwnerModal": {
     "title": "Set Owner",

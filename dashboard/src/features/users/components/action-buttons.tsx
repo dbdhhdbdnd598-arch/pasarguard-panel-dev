@@ -5,7 +5,7 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import { type UseEditFormValues } from '@/features/users/forms/user-form'
 import { useActiveNextPlanById, useGetCurrentAdmin, useRemoveUserById, useResetUserDataUsageById, useRevokeUserSubscriptionById, UserResponse } from '@/service/api'
 import { useQueryClient } from '@tanstack/react-query'
-import { Cat, Check, Copy, EllipsisVertical, Fingerprint, GlobeLock, Hash, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
+import { Cat, Check, Copy, EllipsisVertical, Fingerprint, GlobeLock, Hash, Link, Link2Off, ListStart, ListTree, Network, Pencil, PieChart, QrCode, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
 import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
 import { Code, Download } from 'lucide-react'
 import { FC, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -25,7 +25,7 @@ import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { invalidateUserMetricsQueries, removeUserFromUsersCache, upsertUserInUsersCache } from '@/utils/usersCache'
-import { buildOpenVpnDownloadFileName, buildSubscriptionFormatUrl, canDownloadOpenVpnConfig, fetchSubscriptionBlobFromUrl, fetchUserOpenVpnConfig, fetchUserSubscriptionContent, resolveSubscriptionPublicUrl, type SubscriptionContentFormat } from '@/utils/subscription-config'
+import { buildOpenVpnDownloadFileName, buildOpenVpnProfileUrl, buildSubscriptionFormatUrl, canDownloadOpenVpnConfig, fetchSubscriptionBlobFromUrl, fetchUserOpenVpnConfig, fetchUserSubscriptionContent, resolveSubscriptionPublicUrl, type SubscriptionContentFormat } from '@/utils/subscription-config'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 
 type ActionButtonsProps = {
@@ -295,6 +295,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   const canUpdateUsers = hasPermission(currentAdmin, 'users', 'update')
   const canUpdateAllUsers = hasScopeAll(currentAdmin, 'users', 'update')
   const canReadAllUsers = hasScopeAll(currentAdmin, 'users', 'read')
+  const canReadUsers = hasPermission(currentAdmin, 'users', 'read')
   const canDeleteUsers = hasPermission(currentAdmin, 'users', 'delete')
   const topDropdownActionCount = (canUpdateUsers ? 1 : 0) + (canUpdateAllUsers ? 1 : 0) + (canReadAllUsers ? 1 : 0)
   // Edit is desktop-only (`hidden md:flex`); don't count it for the mobile top separator.
@@ -309,7 +310,9 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   }, [])
 
   const subscriptionPublicUrl = useMemo(() => resolveSubscriptionPublicUrl(user.subscription_url), [user.subscription_url])
-  const hasOpenVpnConfig = canDownloadOpenVpnConfig(user)
+  // The OpenVPN actions need users:read: the link carries the user's credentials to whoever opens it.
+  const hasOpenVpnConfig = canReadUsers && canDownloadOpenVpnConfig(user)
+  const openVpnProfileUrl = useMemo(() => buildOpenVpnProfileUrl(user.subscription_url, window.location.origin), [user.subscription_url])
 
   const subscribeLinks = useMemo<SubscribeLink[]>(() => {
     if (!user.subscription_url) return []
@@ -567,7 +570,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     }
   }
 
-  // Served to the signed-in admin, not through the public subscription link: the archive holds the user's password.
+  // Served to the signed-in admin, not through the public subscription link: the profile holds the user's password.
   const handleOpenVpnDownload = async () => {
     try {
       const blob = await fetchUserOpenVpnConfig(user.id)
@@ -582,6 +585,15 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
       toast.success(t('usersTable.downloadStarted', { defaultValue: 'Download started' }))
     } catch {
       toast.error(t('downloadFailed', { defaultValue: 'Failed to download config' }))
+    }
+  }
+
+  // The link to paste into OpenVPN Connect's "URL" field: the public subscription URL, which the app fetches itself.
+  const handleCopyOpenVpnLink = async () => {
+    if (await copy(openVpnProfileUrl)) {
+      toast.success(t('usersTable.openVpnLinkCopied', { defaultValue: 'OpenVPN link copied to clipboard' }))
+    } else {
+      toast.error(t('copyFailed', { defaultValue: 'Failed to copy content' }))
     }
   }
 
@@ -624,10 +636,18 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
                     </DropdownMenuItem>
                   ))}
                   {hasOpenVpnConfig && (
-                    <DropdownMenuItem onClick={handleOpenVpnDownload}>
-                      <Download className="mr-2 h-4 w-4" />
-                      {t('usersTable.downloadOpenVpn', { defaultValue: 'Download OpenVPN (.zip)' })}
-                    </DropdownMenuItem>
+                    <>
+                      <DropdownMenuItem onClick={handleOpenVpnDownload}>
+                        <Download className="mr-2 h-4 w-4" />
+                        {t('usersTable.downloadOpenVpn', { defaultValue: 'Download OpenVPN (.ovpn)' })}
+                      </DropdownMenuItem>
+                      {openVpnProfileUrl && (
+                        <DropdownMenuItem onClick={handleCopyOpenVpnLink}>
+                          <Link className="mr-2 h-4 w-4" />
+                          {t('usersTable.copyOpenVpnLink', { defaultValue: 'Copy OpenVPN link' })}
+                        </DropdownMenuItem>
+                      )}
+                    </>
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>

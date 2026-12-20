@@ -26,6 +26,7 @@ from app.models.subscription import SubscriptionUsageQuery
 from app.models.user import SubscriptionUserResponse, UsersResponseWithInbounds
 from app.settings import hwid_settings, subscription_settings
 from app.subscription import sub_update_buffer as _sub_update_buffer  # noqa: F401  # registers per-worker flush loop
+from app.subscription.openvpn import INLINE_VARIANT, OPENVPN_TRANSPORTS, SPLIT_VARIANT, VARIANTS
 from app.subscription.share import (
     TELEGRAM_PAGE_LINKS_FORMAT,
     apply_custom_format_variables,
@@ -80,9 +81,9 @@ client_config = {
     },
     ConfigFormat.openvpn: {
         "config_format": "openvpn",
-        "media_type": "application/zip",
+        "media_type": "application/x-openvpn-profile",
         "as_base64": False,
-        "extension": ".zip",
+        "extension": ".ovpn",
     },
     ConfigFormat.wireguard: {
         "config_format": "wireguard",
@@ -374,6 +375,61 @@ class SubscriptionOperation(BaseOperation):
             config["media_type"],
         )
 
+    OPENVPN_MEDIA_TYPES: ClassVar[dict[str, str]] = {
+        INLINE_VARIANT: client_config[ConfigFormat.openvpn]["media_type"],
+        SPLIT_VARIANT: "application/zip",
+    }
+
+    @staticmethod
+    def download_file_stem(filename: str) -> str:
+        """A file name that cannot break the Content-Disposition header it goes into.
+
+        The username is an admin's choice, so it is reduced to the characters every file system and the
+        header accept; anything else becomes a hyphen.
+        """
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "-", filename.removesuffix(".ovpn")).strip("-.")
+        return stem or "openvpn"
+
+    async def fetch_openvpn(
+        self,
+        user: UsersResponseWithInbounds,
+        *,
+        variant: str = INLINE_VARIANT,
+        transport: str = "udp",
+        filename: str = "openvpn.ovpn",
+    ) -> Response:
+        """A user's OpenVPN access, as the one-file profile by default or as the two-file zip.
+
+        A VPN app imports this from a URL, so the profile is served without forcing a download. A user
+        with no OpenVPN credentials gets 404: an empty file would only confuse the app that fetched it.
+        """
+        if variant not in VARIANTS or transport not in OPENVPN_TRANSPORTS:
+            await self.raise_error(message="Unknown OpenVPN variant", code=422)
+        sub_settings = await subscription_settings()
+        config_format = "openvpn" if transport == "udp" else f"openvpn-{transport}"
+        if variant == SPLIT_VARIANT:
+            config_format = f"{config_format}:{SPLIT_VARIANT}"
+        content = await generate_subscription(
+            user=user,
+            config_format=config_format,
+            as_base64=False,
+            randomize_order=sub_settings.randomize_order,
+        )
+        if not content:
+            await self.raise_error(message="Not Found", code=404)
+        stem = self.download_file_stem(filename)
+        if variant == SPLIT_VARIANT:
+            return Response(
+                content=content,
+                media_type=self.OPENVPN_MEDIA_TYPES[SPLIT_VARIANT],
+                headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'},
+            )
+        return Response(
+            content=content,
+            media_type=self.OPENVPN_MEDIA_TYPES[INLINE_VARIANT],
+            headers={"Content-Disposition": f'inline; filename="{stem}.ovpn"'},
+        )
+
     async def fetch_page_links(self, user: UsersResponseWithInbounds) -> list[str]:
         """Share links for the subscription page and the dashboard, including Telegram proxy links."""
         sub_settings = await subscription_settings()
@@ -589,6 +645,8 @@ class SubscriptionOperation(BaseOperation):
         x_device_os: str | None = None,
         x_ver_os: str | None = None,
         x_device_model: str | None = None,
+        variant: str | None = None,
+        transport: str = "udp",
     ):
         """Provides a subscription link based on the specified client type (e.g., Clash, V2Ray)."""
         sub_settings: SubSettings = await subscription_settings()
@@ -616,6 +674,10 @@ class SubscriptionOperation(BaseOperation):
             x_device_model,
             is_manual_sub=True,
         )
+
+        if client_type == ConfigFormat.openvpn:
+            with phase("subscription.render"):
+                return await self.fetch_openvpn(user, variant=variant or INLINE_VARIANT, transport=transport)
 
         response_headers = await self._build_config_headers(
             user,

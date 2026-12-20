@@ -1,13 +1,22 @@
-"""The OpenVPN subscription: a zip of .ovpn files that OpenVPN 2.x accepts, holding only this user's credentials."""
+"""The OpenVPN subscription: one .ovpn with the credentials inline for OpenVPN 3 and 2.6+, and the two-file
+zip OpenVPN 2.4/2.5 need, holding only this user's credentials."""
 
+import hashlib
 import io
 import re
 import zipfile
+from typing import ClassVar
 
 import pytest
 
 from app.models.subscription import SubscriptionInboundData, TCPTransportConfig, TLSConfig
-from app.subscription.openvpn import OpenVPNConfiguration, auth_file_for, openvpn_files
+from app.operation.subscription import SubscriptionOperation
+from app.subscription.openvpn import (
+    OpenVPNConfiguration,
+    auth_file_for,
+    openvpn_files,
+    openvpn_profile,
+)
 
 CA = "-----BEGIN CERTIFICATE-----\nMIIBkTCB+wIJAKl\n-----END CERTIFICATE-----\n"
 TLS_CRYPT = (
@@ -59,8 +68,11 @@ def _settings(password: str | None = PASSWORD, **extra) -> dict:
     return {"username": USERNAME, "password": password, "max_concurrent_connections": 0} | extra
 
 
-def _conf() -> OpenVPNConfiguration:
-    return OpenVPNConfiguration()
+AUTH_FILE_SUFFIX = ".auth.txt"
+
+
+def _conf(variant: str = "split") -> OpenVPNConfiguration:
+    return OpenVPNConfiguration(variant=variant)
 
 
 def _render(conf: OpenVPNConfiguration) -> dict[str, bytes]:
@@ -73,6 +85,117 @@ def _render(conf: OpenVPNConfiguration) -> dict[str, bytes]:
 def _unzip_names(conf: OpenVPNConfiguration) -> list[str]:
     with zipfile.ZipFile(io.BytesIO(conf.render())) as archive:
         return archive.namelist()
+
+
+def _profile(*inbounds: SubscriptionInboundData, settings: dict | None = None, protocol: str = "udp") -> str:
+    """The one-file profile for one transport, rendered from hosts on 198.51.100.7 and 203.0.113.9."""
+    return openvpn_profile(
+        [(address, inbound) for address, inbound in zip(("198.51.100.7", "203.0.113.9"), inbounds)],
+        settings or _settings(),
+        protocol=protocol,
+    )
+
+
+def _one(*inbounds: SubscriptionInboundData, settings: dict | None = None) -> str:
+    """What the default download serves for the udp transport: a plain .ovpn, not an archive."""
+    conf = _conf(variant="inline")
+    for address, inbound in zip(("198.51.100.7", "203.0.113.9"), inbounds):
+        conf.add(inbound.remark, address, inbound, settings or _settings())
+    return conf.render().decode()
+
+
+class TestOneFileProfile:
+    """The default: one .ovpn that OpenVPN 3 and 2.6+ import from a URL, credentials and all."""
+
+    def test_the_credentials_are_inline_at_the_end(self):
+        profile = _one(_inbound())
+
+        assert profile.endswith(f"<auth-user-pass>\n{USERNAME}\n{PASSWORD}\n</auth-user-pass>\n")
+
+    def test_no_auth_file_is_referenced(self):
+        assert "auth-user-pass " not in _one(_inbound())
+        assert AUTH_FILE_SUFFIX not in _one(_inbound())
+
+    def test_the_remote_targets_the_host_and_port(self):
+        assert re.search(r"^remote 198\.51\.100\.7 1194 udp$", _one(_inbound()), re.MULTILINE)
+
+    def test_the_ca_and_tls_crypt_key_are_inline(self):
+        profile = _one(_inbound())
+
+        assert f"<ca>\n{CA}</ca>" in profile
+        assert f"<tls-crypt>\n{TLS_CRYPT}</tls-crypt>" in profile
+        assert profile.count("<ca>") == 1 and profile.count("<tls-crypt>") == 1
+
+    def test_the_ca_and_tls_crypt_come_before_the_connection_blocks(self):
+        """OpenVPN ignores an option that follows a <connection> block for the remotes in those blocks
+        ("ignored by previous <connection> blocks"), so every inherited option precedes them."""
+        profile = _one(_inbound(), _inbound(remark="DE", port=1195))
+
+        assert profile.index("</tls-crypt>") < profile.index("<connection>")
+
+    def test_several_hosts_become_connection_blocks_the_client_fails_over_across(self):
+        profile = _one(_inbound(), _inbound(remark="DE", port=1195))
+
+        assert profile.count("<connection>") == 2
+        assert "remote 198.51.100.7 1194 udp" in profile and "remote 203.0.113.9 1195 udp" in profile
+
+    def test_the_tcp_profile_is_served_for_a_tcp_instance(self):
+        profile = _profile(_inbound(network="tcp", port=443), protocol="tcp")
+
+        assert re.search(r"^proto tcp$", profile, re.MULTILINE)
+        assert re.search(r"^remote 198\.51\.100\.7 443 tcp$", profile, re.MULTILINE)
+
+    def test_cipher_auth_and_tun_mtu_match_the_server(self):
+        profile = _profile(_inbound(cipher="CHACHA20-POLY1305", auth="SHA512", tun_mtu=1400))
+
+        assert re.search(r"^cipher CHACHA20-POLY1305$", profile, re.MULTILINE)
+        assert re.search(r"^auth SHA512$", profile, re.MULTILINE)
+        assert re.search(r"^tun-mtu 1400$", profile, re.MULTILINE)
+
+    def test_redirect_gateway_and_dns_come_from_the_server_not_the_profile(self):
+        """The node pushes `redirect-gateway def1` and `dhcp-option DNS` when the instance has them, and
+        `client` implies `pull`; a second copy here could disagree with the server."""
+        profile = _one(_inbound(redirect_gateway=True, dns_servers=["1.1.1.1"]))
+
+        assert "redirect-gateway" not in profile
+        assert "dhcp-option" not in profile
+        assert re.search(r"^client$", profile, re.MULTILINE)
+
+    def test_the_client_directives_a_vpn_app_needs(self):
+        profile = _one(_inbound())
+
+        for line in ("client", "dev tun", "nobind", "remote-cert-tls server", "auth-nocache", "verb 3"):
+            assert re.search(rf"^{re.escape(line)}$", profile, re.MULTILINE), line
+
+    def test_no_server_key_or_private_key(self):
+        profile = _one(_inbound())
+
+        assert "PRIVATE KEY" not in profile and "BEGIN EC" not in profile
+
+    def test_a_host_without_ca_or_tls_crypt_key_is_skipped(self):
+        assert _one(_inbound(ca_cert="")) == ""
+
+    def test_a_user_without_credentials_gets_nothing(self):
+        assert _one(_inbound(), settings=_settings(password=None)) == ""
+
+    def test_nothing_at_all_renders_an_empty_body(self):
+        assert _conf().render() == b""
+
+    def test_only_this_users_credentials_are_written(self):
+        profile = _one(_inbound())
+
+        assert USERNAME in profile and PASSWORD in profile
+        assert "pg-43" not in profile
+
+    def test_a_credential_that_would_break_the_inline_block_is_refused(self):
+        with pytest.raises(ValueError):
+            _profile(_inbound(), settings=_settings(password="line1\nline2"))
+        with pytest.raises(ValueError):
+            _profile(_inbound(), settings=_settings(password="x</auth-user-pass>"))
+
+    def test_an_unknown_transport_is_refused(self):
+        with pytest.raises(ValueError):
+            _profile(_inbound(), protocol="http")
 
 
 class TestRender:
@@ -243,6 +366,47 @@ class TestOnlyThisUsersCredentials:
 
         assert PASSWORD.encode() not in files["openvpn-udp.ovpn"]
         assert USERNAME.encode() not in files["openvpn-udp.ovpn"]
+
+
+class TestSplitVariantStaysAsItWas:
+    """`?variant=split` is the OpenWrt / OpenVPN 2.4 / 2.5 way. Nothing about it changes, to the byte."""
+
+    GOLDEN: ClassVar[dict[str, str]] = {
+        "openvpn-tcp.auth.txt": "1bc091c865b55a66ba0bd1ed8c9de0dd30a64939e9a59cb6355191b0e86ae3ee",
+        "openvpn-tcp.ovpn": "423a5927d4f0d1eda1b355a6622bcdc4122c3a3a5cc14bd3b8c5beb2e6012852",
+        "openvpn-udp.auth.txt": "1bc091c865b55a66ba0bd1ed8c9de0dd30a64939e9a59cb6355191b0e86ae3ee",
+        "openvpn-udp.ovpn": "a6fae018110af17b1cab9178b6473aeb8830ec9baac1c0ee87041a369550f036",
+    }
+
+    def test_every_file_in_the_zip_is_byte_identical_to_the_first_release(self):
+        conf = _conf()
+        conf.add("NL", "198.51.100.7", _inbound(), _settings())
+        conf.add("DE", "203.0.113.9", _inbound(tag="ovpn-tcp", network="tcp", port=443, remark="DE"), _settings())
+
+        files = _render(conf)
+
+        assert set(files) == set(self.GOLDEN)
+        for name, digest in self.GOLDEN.items():
+            assert hashlib.sha256(files[name]).hexdigest() == digest, name
+
+
+class TestDownloadFileName:
+    """The username is an admin's choice; the file name that goes into a header is reduced to what both the
+    header and every file system accept."""
+
+    @pytest.mark.parametrize(
+        ("filename", "expected"),
+        [
+            ("ali-openvpn.ovpn", "ali-openvpn"),
+            ('we"ird-openvpn.ovpn', "we-ird-openvpn"),
+            ("line\r\nbreak-openvpn.ovpn", "line-break-openvpn"),
+            ("  -spaced-  -openvpn.ovpn", "spaced---openvpn"),
+            ("---.ovpn", "openvpn"),
+            ("یوزر-openvpn.ovpn", "openvpn"),
+        ],
+    )
+    def test_it_holds_only_characters_a_header_and_a_file_system_accept(self, filename, expected):
+        assert SubscriptionOperation.download_file_stem(filename) == expected
 
 
 class TestFormatsCannotLeakAnOpenvpnHost:

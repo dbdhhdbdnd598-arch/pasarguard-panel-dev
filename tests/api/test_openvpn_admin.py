@@ -169,11 +169,24 @@ class TestPKIEndpoint:
 
 
 class TestUserOvpnEndpoint:
-    def test_downloads_the_users_ovpn_archive(self, access_token, user_with_access):
+    def test_downloads_the_users_ovpn_with_the_credentials_inline(self, access_token, user_with_access):
         user = user_with_access
         stored = _stored_settings(user["id"])
 
         response = _get(access_token, f"/api/user/by-id/{user['id']}/openvpn")
+
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert response.headers["content-type"].startswith("application/x-openvpn-profile")
+        assert response.text.endswith(
+            f"<auth-user-pass>\n{stored['username']}\n{stored['password']}\n</auth-user-pass>\n"
+        )
+        assert f"remote {HOST} 1194 udp" in response.text
+
+    def test_the_split_variant_is_the_two_file_zip(self, access_token, user_with_access):
+        user = user_with_access
+        stored = _stored_settings(user["id"])
+
+        response = _get(access_token, f"/api/user/by-id/{user['id']}/openvpn?variant=split")
 
         assert response.status_code == status.HTTP_200_OK, response.text
         assert response.headers["content-type"].startswith("application/zip")
@@ -185,28 +198,25 @@ class TestUserOvpnEndpoint:
         assert f"remote {HOST} 1194 udp" in ovpn
         assert auth == f"{stored['username']}\n{stored['password']}\n"
 
-    def test_the_archive_holds_only_this_users_credentials(self, access_token, user_with_access):
+    def test_the_profile_holds_only_this_users_credentials(self, access_token, user_with_access):
         user = user_with_access
         other = create_user(access_token)
         try:
             response = _get(access_token, f"/api/user/by-id/{user['id']}/openvpn")
             other_stored = _stored_settings(other["id"])
             stored = _stored_settings(user["id"])
-            # The password is inside the archive, not in the compressed bytes.
-            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-                joined = b"".join(archive.read(name) for name in archive.namelist())
-            assert f"{stored['username']}\n{stored['password']}\n".encode() in joined
+            assert f"{stored['username']}\n{stored['password']}\n".encode() in response.content
             assert other_stored.get("password") is None
-            assert f"pg-{other['id']}".encode() not in joined
+            assert f"pg-{other['id']}".encode() not in response.content
         finally:
             delete_user(access_token, other["username"])
 
-    def test_a_user_without_openvpn_access_gets_an_empty_body(self, access_token):
+    def test_a_user_without_openvpn_access_gets_404(self, access_token):
         user = create_user(access_token)
         try:
             response = _get(access_token, f"/api/user/by-id/{user['id']}/openvpn")
-            assert response.status_code == status.HTTP_200_OK
-            assert response.content == b""
+            assert response.status_code == status.HTTP_404_NOT_FOUND
+            assert response.json() == {"detail": "Not Found"}
         finally:
             delete_user(access_token, user["username"])
 

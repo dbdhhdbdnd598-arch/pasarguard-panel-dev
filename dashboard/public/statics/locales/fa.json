@@ -4198,7 +4198,9 @@
     "activeNextPlanPrompt": "آیا مطمئن هستید که می‌خواهید پلن بعدی را برای «{{name}}» فعال کنید؟",
     "activeNextPlanSubmit": "فعال‌سازی پلن بعدی",
     "downloadStarted": "دانلود شروع شد",
-    "downloadOpenVpn": "دانلود OpenVPN (zip)"
+    "downloadOpenVpn": "دانلود OpenVPN (ovpn)",
+    "copyOpenVpnLink": "کپی لینک OpenVPN",
+    "openVpnLinkCopied": "لینک OpenVPN در کلیپ‌بورد کپی شد"
   },
   "setOwnerModal": {
     "title": "تعیین مالک",

@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, Response
+from typing import Literal
+
+from fastapi import APIRouter, Depends
 
 from app.db import AsyncSession, get_db
 from app.models.admin import AdminDetails
-from app.models.settings import ConfigFormat
 from app.operation import OperatorType
 from app.operation.core import CoreOperation
 from app.operation.subscription import SubscriptionOperation
@@ -44,10 +45,11 @@ async def rotate_openvpn_pki(
 @router.get("/api/user/by-id/{user_id}/openvpn")
 async def get_user_openvpn_config(
     user_id: int,
+    variant: Literal["inline", "split"] = "inline",
     admin: AdminDetails = Depends(require_permission("users", "read")),
     db: AsyncSession = Depends(get_db),
 ):
-    """The user's OpenVPN archive: one .ovpn per transport and the credential file they point at.
+    """The user's OpenVPN access: one .ovpn with the credentials inline, or the two-file zip OpenVPN 2.4/2.5 need.
 
     It holds that user's OpenVPN password, so it is served to the authenticated admin only.
     """
@@ -57,9 +59,8 @@ async def get_user_openvpn_config(
     with phase("openvpn.user_model"):
         user = await subscription_operator.validated_user(db_user)
     with phase("openvpn.render"):
-        archive, media_type = await subscription_operator.fetch_config(user, ConfigFormat.openvpn)
-    return Response(
-        content=archive,
-        media_type=media_type,
-        headers={"Content-Disposition": 'attachment; filename="openvpn.zip"'},
-    )
+        return await subscription_operator.fetch_openvpn(
+            user,
+            variant=variant,
+            filename=f"{user.username}-openvpn.ovpn",
+        )

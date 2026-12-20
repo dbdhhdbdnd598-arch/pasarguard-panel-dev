@@ -172,7 +172,7 @@ export const fetchUserSubscriptionContent = (userId: number, format: Subscriptio
     timeout: timeoutMs,
   })
 
-/** The user's .ovpn archive from the admin endpoint. It holds the user's OpenVPN password, so it is never fetched through the public subscription link. */
+/** The user's .ovpn from the admin endpoint, the credentials inline. It holds the user's OpenVPN password, so it is never fetched through the public subscription link. */
 export const fetchUserOpenVpnConfig = (userId: number, timeoutMs = 15000) =>
   $fetch<Blob, 'blob'>(`/api/user/by-id/${userId}/openvpn`, {
     responseType: 'blob',
@@ -374,16 +374,4 @@ export const downloadTextFile = (content: string, fileName: string, mimeType = T
   window.URL.revokeObjectURL(downloadUrl)
 }
 
-/** A user can download an .ovpn archive only when the panel has issued them OpenVPN credentials. The response shows the username, never the password. */
-export const canDownloadOpenVpnConfig = (user: unknown) => {
-  const settings = (user as { proxy_settings?: { openvpn?: unknown } } | null | undefined)?.proxy_settings?.openvpn
-  const username = (settings as { username?: unknown } | null | undefined)?.username
-  return typeof settings === 'object' && settings !== null && typeof username === 'string' && username.trim() !== ''
-}
-
-/** The archive of a user's .ovpn files: `<username>-openvpn.zip`, with characters no file system accepts replaced. */
-export const buildOpenVpnDownloadFileName = (username: string) => {
-  // Whitespace becomes a hyphen, which can leave one at either end; the WireGuard helper keeps those, so they are trimmed here.
-  const name = sanitizeFileNameSegment(username).replace(/^-+|-+$/g, '')
-  return name ? `${name}-openvpn.zip` : 'openvpn.zip'
-}
+export { buildOpenVpnDownloadFileName, buildOpenVpnProfileUrl, buildOpenVpnSplitUrl, canDownloadOpenVpnConfig } from '@/utils/openvpn-profile'

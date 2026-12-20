@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Header, Request, Response
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.db import AsyncSession, get_db
@@ -92,6 +94,26 @@ async def get_sub_user_usage(
     return await subscription_operator.get_user_usage(db, token=token, query=query)
 
 
+@router.get("/{token}/openvpn-tcp")
+async def user_subscription_openvpn_tcp(
+    request: Request,
+    token: str,
+    db: AsyncSession = Depends(get_db),
+    headers=Depends(get_subscription_headers),
+    variant: Literal["inline", "split"] | None = Query(None),
+):
+    """The user's OpenVPN access over the tcp instance, when there is one. Served like `/openvpn`."""
+    return await subscription_operator.user_subscription_with_client_type(
+        db,
+        token=token,
+        client_type=ConfigFormat.openvpn,
+        request_url=str(request.url),
+        variant=variant,
+        transport="tcp",
+        **headers.model_dump(),
+    )
+
+
 @router.get("/{token}/{client_type}")
 async def user_subscription_with_client_type(
     request: Request,
@@ -99,6 +121,7 @@ async def user_subscription_with_client_type(
     client_type: ConfigFormat,
     db: AsyncSession = Depends(get_db),
     headers=Depends(get_subscription_headers),
+    variant: Literal["inline", "split"] | None = Query(None),
 ):
     """Provides a subscription link based on the specified client type (e.g., Clash, V2Ray)."""
     return await subscription_operator.user_subscription_with_client_type(
@@ -106,5 +129,6 @@ async def user_subscription_with_client_type(
         token=token,
         client_type=client_type,
         request_url=str(request.url),
+        variant=variant,
         **headers.model_dump(),
     )

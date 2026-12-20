@@ -553,16 +553,24 @@ def test_no_log_line_ever_carries_the_password_or_the_sealed_key(access_token, e
         asyncio.run(_sync())
         assert len(dispatched) == 1, "the sync must reach the node dispatch"
 
-        # Serve the .ovpn both ways: by subscription token and to the admin.
+        # Serve the .ovpn both ways: by subscription token and to the admin, in both variants.
         by_token = client.get(f"{user['subscription_url']}/openvpn")
-        assert by_token.status_code == status.HTTP_200_OK and by_token.content[:2] == b"PK", by_token.text
-        to_admin = client.get(f"/api/user/by-id/{user['id']}/openvpn", headers=headers)
-        assert to_admin.status_code == status.HTTP_200_OK and to_admin.content[:2] == b"PK", to_admin.text
-        with zipfile.ZipFile(io.BytesIO(by_token.content)) as archive:
-            auth_file = archive.read("openvpn-udp.auth.txt")
-        assert auth_file == f"pg-{user['id']}\n{third}\n".encode(), (
-            "the archive must carry the current password, or the test proves nothing"
+        assert by_token.status_code == status.HTTP_200_OK and by_token.text.endswith("</auth-user-pass>\n"), (
+            by_token.text
         )
+        to_admin = client.get(f"/api/user/by-id/{user['id']}/openvpn", headers=headers)
+        assert to_admin.status_code == status.HTTP_200_OK and to_admin.text.endswith("</auth-user-pass>\n"), (
+            to_admin.text
+        )
+        inline = re.search(r"^<auth-user-pass>\n(.*?)\n</auth-user-pass>$", by_token.text, re.MULTILINE | re.DOTALL)
+        assert inline and inline.group(1) == f"pg-{user['id']}\n{third}", (
+            "the profile must carry the current password, or the test proves nothing"
+        )
+        split = client.get(f"{user['subscription_url']}/openvpn?variant=split")
+        assert split.status_code == status.HTTP_200_OK and split.content[:2] == b"PK", split.text
+        with zipfile.ZipFile(io.BytesIO(split.content)) as archive:
+            auth_file = archive.read("openvpn-udp.auth.txt")
+        assert auth_file == f"pg-{user['id']}\n{third}\n".encode()
 
         # Read and rotate the PKI, the path the sealed key takes.
         sealed = _stored_server_key(core["id"])

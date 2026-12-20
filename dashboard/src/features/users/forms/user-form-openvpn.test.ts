@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { openVpnSettingsSchema, proxyTableInputSchema } from '@/features/users/forms/user-form'
-import { buildOpenVpnDownloadFileName, canDownloadOpenVpnConfig } from '@/utils/subscription-config'
+import { buildOpenVpnDownloadFileName, buildOpenVpnProfileUrl, buildOpenVpnSplitUrl, canDownloadOpenVpnConfig } from '@/utils/subscription-config'
 
 test('the OpenVPN settings accept a password and a limit, and leave both out', () => {
   assert.equal(openVpnSettingsSchema.safeParse({}).success, true)
@@ -51,12 +51,37 @@ test('the .ovpn download is offered only to a user who holds OpenVPN credentials
   assert.equal(canDownloadOpenVpnConfig({ id: 7, username: 'ali', proxy_settings: { openvpn: 'not-an-object' } } as never), false)
 })
 
-test('the download is a zip named after the user, with unsafe characters replaced', () => {
-  assert.equal(buildOpenVpnDownloadFileName('ali'), 'ali-openvpn.zip')
-  assert.equal(buildOpenVpnDownloadFileName('a/b\\c:d*e?f"g<h>i|j'), 'a-b-c-d-e-f-g-h-i-j-openvpn.zip')
-  assert.equal(buildOpenVpnDownloadFileName('  spaced   name  '), 'spaced-name-openvpn.zip')
-  assert.equal(buildOpenVpnDownloadFileName(''), 'openvpn.zip')
-  assert.equal(buildOpenVpnDownloadFileName('یوزر'), 'یوزر-openvpn.zip')
+test('the download is one .ovpn named after the user, with unsafe characters replaced', () => {
+  assert.equal(buildOpenVpnDownloadFileName('ali'), 'ali-openvpn.ovpn')
+  assert.equal(buildOpenVpnDownloadFileName('a/b\\c:d*e?f"g<h>i|j'), 'a-b-c-d-e-f-g-h-i-j-openvpn.ovpn')
+  assert.equal(buildOpenVpnDownloadFileName('  spaced   name  '), 'spaced-name-openvpn.ovpn')
+  assert.equal(buildOpenVpnDownloadFileName(''), 'openvpn.ovpn')
+  assert.equal(buildOpenVpnDownloadFileName('یوزر'), 'یوزر-openvpn.ovpn')
+})
+
+const ORIGIN = 'https://panel.example.net'
+
+// The admin copies this link to hand it to a user, whose OpenVPN Connect fetches it from wherever they are.
+// So it is the public subscription URL, never rewritten to the dashboard's own origin the way a same-origin
+// fetch is.
+test('the OpenVPN link is the subscription URL with the openvpn path appended', () => {
+  assert.equal(buildOpenVpnProfileUrl('https://vpn.example.net/sub/AbC123', ORIGIN), 'https://vpn.example.net/sub/AbC123/openvpn')
+  assert.equal(buildOpenVpnProfileUrl('https://vpn.example.net/sub/AbC123/', ORIGIN), 'https://vpn.example.net/sub/AbC123/openvpn')
+})
+
+test('a path-only subscription URL is resolved against the origin the dashboard is opened on', () => {
+  assert.equal(buildOpenVpnProfileUrl('/sub/AbC123', ORIGIN), 'https://panel.example.net/sub/AbC123/openvpn')
+})
+
+test('there is no link without a subscription URL', () => {
+  assert.equal(buildOpenVpnProfileUrl('', ORIGIN), '')
+  assert.equal(buildOpenVpnProfileUrl(null, ORIGIN), '')
+  assert.equal(buildOpenVpnProfileUrl(undefined, ORIGIN), '')
+  assert.equal(buildOpenVpnSplitUrl(null, ORIGIN), '')
+})
+
+test('the split link is the OpenVPN link with the two-file variant for OpenVPN 2.4 and 2.5', () => {
+  assert.equal(buildOpenVpnSplitUrl('https://vpn.example.net/sub/AbC123', ORIGIN), 'https://vpn.example.net/sub/AbC123/openvpn?variant=split')
 })
 
 test('an issued username is what makes the download available, however long or short', () => {

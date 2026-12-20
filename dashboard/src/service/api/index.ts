@@ -3161,6 +3161,18 @@ start?: string | null;
 end?: string | null;
 };
 
+export type GetUserOpenvpnConfigParams = {
+variant?: GetUserOpenvpnConfigVariant;
+};
+
+export type GetUserOpenvpnConfigVariant = typeof GetUserOpenvpnConfigVariant[keyof typeof GetUserOpenvpnConfigVariant];
+
+
+export const GetUserOpenvpnConfigVariant = {
+  inline: 'inline',
+  split: 'split',
+} as const;
+
 export type GetUsersSubUpdateChartParams = {
 user_id?: number | null;
 username?: string | null;
@@ -3321,6 +3333,30 @@ period?: Period;
 start?: string | null;
 end?: string | null;
 };
+
+export type UserSubscriptionOpenvpnTcpParams = {
+variant?: UserSubscriptionOpenvpnTcpVariant;
+};
+
+export type UserSubscriptionOpenvpnTcpVariant = typeof UserSubscriptionOpenvpnTcpVariant[keyof typeof UserSubscriptionOpenvpnTcpVariant] | null;
+
+
+export const UserSubscriptionOpenvpnTcpVariant = {
+  inline: 'inline',
+  split: 'split',
+} as const;
+
+export type UserSubscriptionWithClientTypeParams = {
+variant?: UserSubscriptionWithClientTypeVariant;
+};
+
+export type UserSubscriptionWithClientTypeVariant = typeof UserSubscriptionWithClientTypeVariant[keyof typeof UserSubscriptionWithClientTypeVariant] | null;
+
+
+export const UserSubscriptionWithClientTypeVariant = {
+  inline: 'inline',
+  split: 'split',
+} as const;
 
 export type GetUserTemplatesParams = {
 ids?: number[] | null;
@@ -15746,23 +15782,32 @@ export const useRotateOpenvpnPki = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getRotateOpenvpnPkiMutationOptions(options), queryClient);
     }
 
-export const getGetUserOpenvpnConfigUrl = (userId: number,) => {
+export const getGetUserOpenvpnConfigUrl = (userId: number,
+    params?: GetUserOpenvpnConfigParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/user/by-id/${userId}/openvpn`
+  return stringifiedParams.length > 0 ? `/api/user/by-id/${userId}/openvpn?${stringifiedParams}` : `/api/user/by-id/${userId}/openvpn`
 }
 
 /**
- * The user's OpenVPN archive: one .ovpn per transport and the credential file they point at.
+ * The user's OpenVPN access: one .ovpn with the credentials inline, or the two-file zip OpenVPN 2.4/2.5 need.
  *
  * It holds that user's OpenVPN password, so it is served to the authenticated admin only.
  * @summary Get User Openvpn Config
  */
-export const getUserOpenvpnConfig = async (userId: number, options?: RequestInit): Promise<unknown> => {
+export const getUserOpenvpnConfig = async (userId: number,
+    params?: GetUserOpenvpnConfigParams, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getGetUserOpenvpnConfigUrl(userId),
+  return orvalFetcher<unknown>(getGetUserOpenvpnConfigUrl(userId,params),
   {
     ...options,
     method: 'GET'
@@ -15775,23 +15820,25 @@ export const getUserOpenvpnConfig = async (userId: number, options?: RequestInit
 
 
 
-export const getGetUserOpenvpnConfigQueryKey = (userId: number,) => {
+export const getGetUserOpenvpnConfigQueryKey = (userId: number,
+    params?: GetUserOpenvpnConfigParams,) => {
     return [
-    `/api/user/by-id/${userId}/openvpn`
+    `/api/user/by-id/${userId}/openvpn`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetUserOpenvpnConfigQueryOptions = <TData = Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError = ErrorType<HTTPValidationError>>(userId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetUserOpenvpnConfigQueryOptions = <TData = Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError = ErrorType<HTTPValidationError>>(userId: number,
+    params?: GetUserOpenvpnConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetUserOpenvpnConfigQueryKey(userId);
+  const queryKey =  queryOptions?.queryKey ?? getGetUserOpenvpnConfigQueryKey(userId,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserOpenvpnConfig>>> = ({ signal }) => getUserOpenvpnConfig(userId, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserOpenvpnConfig>>> = ({ signal }) => getUserOpenvpnConfig(userId,params, { signal, ...requestOptions });
 
 
 
@@ -15805,7 +15852,8 @@ export type GetUserOpenvpnConfigQueryError = ErrorType<HTTPValidationError>
 
 
 export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError = ErrorType<HTTPValidationError>>(
- userId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>> & Pick<
+ userId: number,
+    params: undefined |  GetUserOpenvpnConfigParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUserOpenvpnConfig>>,
           TError,
@@ -15815,7 +15863,8 @@ export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUse
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError = ErrorType<HTTPValidationError>>(
- userId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>> & Pick<
+ userId: number,
+    params?: GetUserOpenvpnConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUserOpenvpnConfig>>,
           TError,
@@ -15825,7 +15874,8 @@ export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUse
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError = ErrorType<HTTPValidationError>>(
- userId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ userId: number,
+    params?: GetUserOpenvpnConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
@@ -15833,11 +15883,12 @@ export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUse
  */
 
 export function useGetUserOpenvpnConfig<TData = Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError = ErrorType<HTTPValidationError>>(
- userId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ userId: number,
+    params?: GetUserOpenvpnConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserOpenvpnConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetUserOpenvpnConfigQueryOptions(userId,options)
+  const queryOptions = getGetUserOpenvpnConfigQueryOptions(userId,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -21144,13 +21195,138 @@ export function useGetSubUserUsage<TData = Awaited<ReturnType<typeof getSubUserU
 
 
 
+export const getUserSubscriptionOpenvpnTcpUrl = (token: string,
+    params?: UserSubscriptionOpenvpnTcpParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/sub/${token}/openvpn-tcp?${stringifiedParams}` : `/sub/${token}/openvpn-tcp`
+}
+
+/**
+ * The user's OpenVPN access over the tcp instance, when there is one. Served like `/openvpn`.
+ * @summary User Subscription Openvpn Tcp
+ */
+export const userSubscriptionOpenvpnTcp = async (token: string,
+    params?: UserSubscriptionOpenvpnTcpParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUserSubscriptionOpenvpnTcpUrl(token,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getUserSubscriptionOpenvpnTcpQueryKey = (token: string,
+    params?: UserSubscriptionOpenvpnTcpParams,) => {
+    return [
+    `/sub/${token}/openvpn-tcp`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getUserSubscriptionOpenvpnTcpQueryOptions = <TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError = ErrorType<HTTPValidationError>>(token: string,
+    params?: UserSubscriptionOpenvpnTcpParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getUserSubscriptionOpenvpnTcpQueryKey(token,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>> = ({ signal }) => userSubscriptionOpenvpnTcp(token,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: token !== null && token !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type UserSubscriptionOpenvpnTcpQueryResult = NonNullable<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>>
+export type UserSubscriptionOpenvpnTcpQueryError = ErrorType<HTTPValidationError>
+
+
+export function useUserSubscriptionOpenvpnTcp<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    params: undefined |  UserSubscriptionOpenvpnTcpParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>,
+          TError,
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUserSubscriptionOpenvpnTcp<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    params?: UserSubscriptionOpenvpnTcpParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>,
+          TError,
+          Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUserSubscriptionOpenvpnTcp<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    params?: UserSubscriptionOpenvpnTcpParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary User Subscription Openvpn Tcp
+ */
+
+export function useUserSubscriptionOpenvpnTcp<TData = Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError = ErrorType<HTTPValidationError>>(
+ token: string,
+    params?: UserSubscriptionOpenvpnTcpParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionOpenvpnTcp>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getUserSubscriptionOpenvpnTcpQueryOptions(token,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getUserSubscriptionWithClientTypeUrl = (token: string,
-    clientType: ConfigFormat,) => {
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/sub/${token}/${clientType}`
+  return stringifiedParams.length > 0 ? `/sub/${token}/${clientType}?${stringifiedParams}` : `/sub/${token}/${clientType}`
 }
 
 /**
@@ -21158,9 +21334,10 @@ export const getUserSubscriptionWithClientTypeUrl = (token: string,
  * @summary User Subscription With Client Type
  */
 export const userSubscriptionWithClientType = async (token: string,
-    clientType: ConfigFormat, options?: RequestInit): Promise<unknown> => {
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getUserSubscriptionWithClientTypeUrl(token,clientType),
+  return orvalFetcher<unknown>(getUserSubscriptionWithClientTypeUrl(token,clientType,params),
   {
     ...options,
     method: 'GET'
@@ -21174,24 +21351,26 @@ export const userSubscriptionWithClientType = async (token: string,
 
 
 export const getUserSubscriptionWithClientTypeQueryKey = (token: string,
-    clientType: ConfigFormat,) => {
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams,) => {
     return [
-    `/sub/${token}/${clientType}`
+    `/sub/${token}/${clientType}`, ...(params ? [params] : [])
     ] as const;
     }
 
 
 export const getUserSubscriptionWithClientTypeQueryOptions = <TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getUserSubscriptionWithClientTypeQueryKey(token,clientType);
+  const queryKey =  queryOptions?.queryKey ?? getUserSubscriptionWithClientTypeQueryKey(token,clientType,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof userSubscriptionWithClientType>>> = ({ signal }) => userSubscriptionWithClientType(token,clientType, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof userSubscriptionWithClientType>>> = ({ signal }) => userSubscriptionWithClientType(token,clientType,params, { signal, ...requestOptions });
 
 
 
@@ -21206,7 +21385,8 @@ export type UserSubscriptionWithClientTypeQueryError = ErrorType<HTTPValidationE
 
 export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
  token: string,
-    clientType: ConfigFormat, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>> & Pick<
+    clientType: ConfigFormat,
+    params: undefined |  UserSubscriptionWithClientTypeParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof userSubscriptionWithClientType>>,
           TError,
@@ -21217,7 +21397,8 @@ export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typ
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
  token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>> & Pick<
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof userSubscriptionWithClientType>>,
           TError,
@@ -21228,7 +21409,8 @@ export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typ
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
  token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
@@ -21237,11 +21419,12 @@ export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typ
 
 export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
  token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+    clientType: ConfigFormat,
+    params?: UserSubscriptionWithClientTypeParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getUserSubscriptionWithClientTypeQueryOptions(token,clientType,options)
+  const queryOptions = getUserSubscriptionWithClientTypeQueryOptions(token,clientType,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
