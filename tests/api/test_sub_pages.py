@@ -461,3 +461,34 @@ def test_ticket_with_non_ascii_characters_is_refused_not_an_error(owner):
     for ticket in ("ffffffffff.%C3%A9", "ffffffffff.%E2%80%8F", "%C3%A9.%C3%A9"):
         response = client.get(f"/api/sub-pages/preview/{ticket}/default", headers=BROWSER)
         assert response.status_code == status.HTTP_403_FORBIDDEN, (ticket, response.status_code)
+
+
+def test_the_vasl_page_renders_with_the_payload_the_gallery_preview_hands_it(monkeypatch, owner, gallery):
+    """Render the pinned Vasl file the way the panel renders a subscription page, with the sample payload the
+    gallery preview builds, then serve it through the real preview route. Skipped where the pinned file is not at
+    hand (CI); run it before a release, with VASL_PAGE_FILE pointing at the exact release asset."""
+    import os
+    from pathlib import Path
+
+    page = sub_pages.catalog_page("vasl")
+    source = os.environ.get("VASL_PAGE_FILE")
+    if not source:
+        pytest.skip("set VASL_PAGE_FILE to the pinned index.html to render it")
+    data = Path(source).read_bytes()
+    assert len(data) == page.size and hashlib.sha256(data).hexdigest() == page.sha256, "not the pinned file"
+
+    async def download(_page):
+        return data
+
+    monkeypatch.setattr(sub_pages, "download", download)
+    installed = client.post("/api/sub-pages/vasl/install", headers=owner["headers"])
+    assert installed.status_code == status.HTTP_200_OK, installed.text[:300]
+
+    base = client.get("/api/sub-pages", headers=owner["headers"]).json()["preview_base"]
+    page = client.get(f"{base}/vasl", headers=BROWSER)
+    assert page.status_code == status.HTTP_200_OK, page.text[:300]
+    assert "demo-user" in page.text and "sub-page-preview" in page.text
+    assert "{{" not in page.text and "user: null" not in page.text
+
+    raw = client.get(f"{base}/vasl/raw").json()["body"]
+    assert raw["user"]["username"] == "demo-user"

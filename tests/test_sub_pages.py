@@ -389,3 +389,28 @@ def test_install_leaves_only_the_page_file(gallery, monkeypatch):
     asyncio.run(sub_pages.install(page))
     folder = gallery / sub_pages.PAGES_DIR / "fake-page"
     assert [entry.name for entry in folder.iterdir()] == ["index.html"]
+
+
+# --- the catalog itself ---------------------------------------------------------------------------------
+
+
+def test_every_catalog_entry_is_pinned_to_an_exact_file():
+    """The panel installs only the file whose size and SHA-256 match the entry, so each entry must carry both."""
+    for page in sub_pages.CATALOG:
+        assert len(page.sha256) == 64 and all(c in "0123456789abcdef" for c in page.sha256), page.slug
+        assert 0 < page.size <= sub_pages.MAX_PAGE_BYTES, page.slug
+        assert page.download_url.startswith("https://"), page.slug
+        assert page.description["en"] and page.description["fa"] and page.loads["en"] and page.loads["fa"], page.slug
+
+
+def test_the_vasl_page_is_the_first_choice_of_the_gallery():
+    """The owner's own subscription page leads the gallery; the official PasarGuard page follows it."""
+    assert [page.slug for page in sub_pages.CATALOG[:2]] == ["vasl", "pasarguard"]
+    vasl = sub_pages.CATALOG[0]
+    assert vasl.name == "وصل" or vasl.name == "Vasl"
+    assert vasl.homepage == "https://github.com/dbdhhdbdnd598-arch/vasl-sub-page"
+    assert vasl.download_url == (
+        "https://github.com/dbdhhdbdnd598-arch/vasl-sub-page/releases/download/v1.0.0/index.html"
+    )
+    assert vasl.marzban is None
+    assert sub_pages.is_slug(vasl.slug)

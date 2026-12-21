@@ -572,6 +572,15 @@ class SubscriptionOperation(BaseOperation):
             },
         )
 
+    def _wireguard_block(self, hosts: list[dict], sub_url: str, request_url: str) -> dict:
+        """The ``wireguard`` block a subscription page and /raw hand a template: empty when there is no host."""
+        if not hosts:
+            return {}
+        return {
+            "hosts": hosts,
+            "all_url": self.absolute_sub_path(sub_url, "wireguard", request_url),
+        }
+
     async def wireguard_page_hosts(
         self, user: UsersResponseWithInbounds, sub_url: str, request_url: str, randomize_order: bool = False
     ) -> list[dict]:
@@ -847,16 +856,30 @@ class SubscriptionOperation(BaseOperation):
             format_variables = await self.get_format_variables(user)
             formatted_announce = self._format_announce(sub_settings, format_variables)
 
+            sub_url = str(format_variables.get("url", ""))
             openvpn = {}
             if is_allow_browser_config and sub_settings.manual_sub_request.openvpn:
-                openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url, db)
+                openvpn = await self.openvpn_page_entries(user, sub_url, request_url, db)
+            # The page gets the WireGuard hosts /raw lists, so a template's WireGuard tab is filled here too.
+            wireguard_hosts = (
+                await self.wireguard_page_hosts(user, sub_url, request_url, sub_settings.randomize_order)
+                if is_allow_browser_config
+                else []
+            )
             return HTMLResponse(
                 render_sub_page(
                     template,
                     self._build_subscription_body_payload(
-                        user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled, openvpn
+                        user,
+                        links,
+                        formatted_announce,
+                        sub_settings,
+                        format_variables,
+                        is_hwid_enabled,
+                        openvpn,
+                        wireguard=self._wireguard_block(wireguard_hosts, sub_url, request_url),
                     ),
-                    subscription_url=str(format_variables.get("url", "")),
+                    subscription_url=sub_url,
                 )
             )
         else:
@@ -1065,14 +1088,13 @@ class SubscriptionOperation(BaseOperation):
         if sub_settings.allow_browser_config and sub_settings.manual_sub_request.openvpn:
             openvpn = await self.openvpn_page_entries(user, str(format_variables.get("url", "")), request_url, db)
         if sub_settings.allow_browser_config:
-            wireguard_hosts = await self.wireguard_page_hosts(
-                user, str(format_variables.get("url", "")), request_url, sub_settings.randomize_order
+            wireguard = self._wireguard_block(
+                await self.wireguard_page_hosts(
+                    user, str(format_variables.get("url", "")), request_url, sub_settings.randomize_order
+                ),
+                str(format_variables.get("url", "")),
+                request_url,
             )
-            if wireguard_hosts:
-                wireguard = {
-                    "hosts": wireguard_hosts,
-                    "all_url": self.absolute_sub_path(str(format_variables.get("url", "")), "wireguard", request_url),
-                }
 
         return self._build_raw_subscription_payload(
             user,

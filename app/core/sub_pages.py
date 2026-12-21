@@ -72,6 +72,31 @@ class CatalogPage:
 
 CATALOG: tuple[CatalogPage, ...] = (
     CatalogPage(
+        slug="vasl",
+        name="وصل",
+        author="Vasl",
+        homepage="https://github.com/dbdhhdbdnd598-arch/vasl-sub-page",
+        license=None,
+        version="v1.0.0",
+        download_url="https://github.com/dbdhhdbdnd598-arch/vasl-sub-page/releases/download/v1.0.0/index.html",
+        sha256="30bb54956303135793d94499b6d685c75eff1ced1b00dafb8f38f10a95b1e07d",
+        size=851211,
+        description={
+            "en": (
+                "Persian RTL page with a ticket-style usage card, separate tabs for configs, WireGuard, "
+                "OpenVPN and Telegram proxies, QR codes, OS install guides, and your shop's brand."
+            ),
+            "fa": (
+                "صفحهٔ فارسی با کارت مصرف بلیتی، زبانه‌های جدا برای کانفیگ‌ها، وایرگارد، OpenVPN و پروکسی تلگرام، "
+                "کد QR، راهنمای نصب هر دستگاه و نام و رنگ فروشگاه شما."
+            ),
+        },
+        loads={
+            "en": "Self-contained: it loads nothing from other sites when the page opens.",
+            "fa": "مستقل است: هنگام باز شدن صفحه چیزی از سایت دیگری بار نمی‌کند.",
+        },
+    ),
+    CatalogPage(
         slug="pasarguard",
         name="PasarGuard",
         author="PasarGuard",

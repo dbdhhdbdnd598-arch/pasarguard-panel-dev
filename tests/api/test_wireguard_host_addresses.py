@@ -2,6 +2,7 @@
 custom subscription page reads to give every WireGuard server its own download button (mini-phase 20)."""
 
 import io
+import json
 import zipfile
 
 from fastapi import status
@@ -19,6 +20,7 @@ from tests.api.helpers import (
     delete_user,
     unique_name,
 )
+from tests.api.test_sub_pages import _add_page, _page_of, gallery, served_user  # noqa: F401
 
 
 def _wg_core(access_token: str) -> tuple[str, int]:
@@ -109,3 +111,41 @@ def test_raw_carries_the_wireguard_hosts_with_their_own_links(access_token):
     assert by_id[first["id"]]["url"].endswith(f"/wireguard/host/{first['id']}")
     # No private key in /raw by default: the page links the file, it does not carry it.
     assert "content" not in by_id[first["id"]]
+
+
+# --- the subscription page itself (the HTML a browser gets), not only /raw (mini-phase 21) ---
+
+
+def test_the_html_subscription_page_carries_the_wireguard_hosts_too(access_token, gallery, served_user):  # noqa: F811
+    """A custom page is rendered for the browser from the same data /raw gives. /raw lists the user's WireGuard
+    hosts; the HTML page must hand a template the same list, or its WireGuard tab stays empty for every user."""
+    operator, operator_headers, plain_user = served_user
+    _add_page(gallery, "probe", "{% if wireguard %}WIREGUARD={{ wireguard | tojson | safe }}{% endif %}")
+    assert "WIREGUARD=" not in _page_of(plain_user)
+
+    clear_sub_config_cache()
+    tag, core_id = _wg_core(access_token)
+    first = _wg_host(access_token, tag, "Netherlands", ["198.51.100.1"])
+    group = create_group(access_token, inbound_tags=[tag])
+    wireguard_user = create_user(access_token, group_ids=[group["id"]])
+    moved = client.put(
+        f"/api/user/{wireguard_user['username']}/set_owner",
+        params={"admin_username": operator["username"]},
+        headers=auth_headers(access_token),
+    )
+    assert moved.status_code == status.HTTP_200_OK, moved.text
+    try:
+        chosen = client.put("/api/sub-pages/selection", headers=operator_headers, json={"key": "probe"})
+        raw = client.get(f"{wireguard_user['subscription_url']}/raw").json()["body"]
+        page = _page_of(wireguard_user)
+    finally:
+        clear_sub_config_cache()
+        delete_user(access_token, wireguard_user["username"])
+        delete_group(access_token, group["id"])
+        client.delete(f"/api/host/{first['id']}", headers=auth_headers(access_token))
+        delete_core(access_token, core_id)
+
+    assert chosen.status_code == status.HTTP_200_OK, chosen.text[:200]
+    listed = json.loads(page.split("WIREGUARD=", 1)[1])
+    assert [host["id"] for host in listed["hosts"]] == [first["id"]]
+    assert listed["hosts"][0]["url"] == raw["wireguard"]["hosts"][0]["url"]
