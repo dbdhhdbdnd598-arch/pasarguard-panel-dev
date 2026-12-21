@@ -148,4 +148,7 @@ def test_the_html_subscription_page_carries_the_wireguard_hosts_too(access_token
     assert chosen.status_code == status.HTTP_200_OK, chosen.text[:200]
     listed = json.loads(page.split("WIREGUARD=", 1)[1])
     assert [host["id"] for host in listed["hosts"]] == [first["id"]]
-    assert listed["hosts"][0]["url"] == raw["wireguard"]["hosts"][0]["url"]
+    # Each request mints a fresh subscription token (random salt per second), so compare the route suffix
+    # rather than the token — comparing the full URL flakes whenever the two requests cross a second boundary.
+    assert listed["hosts"][0]["url"].endswith(f"/wireguard/host/{first['id']}")
+    assert raw["wireguard"]["hosts"][0]["url"].endswith(f"/wireguard/host/{first['id']}")
