@@ -164,8 +164,17 @@ class TestOneFileProfile:
     def test_the_client_directives_a_vpn_app_needs(self):
         profile = _one(_inbound())
 
-        for line in ("client", "dev tun", "nobind", "remote-cert-tls server", "auth-nocache", "verb 3"):
+        for line in ("client", "dev tun", "nobind", "remote-cert-tls server", "verb 3"):
             assert re.search(rf"^{re.escape(line)}$", profile, re.MULTILINE), line
+
+    def test_the_client_keeps_its_password_so_it_can_reconnect_on_its_own(self):
+        """auth-nocache makes the app forget the password after the first connection. The next automatic
+        reconnect then fails with "missing password" and the user is left disconnected until they reconnect
+        by hand (OpenVPN Connect, Android, 2026-12-21). The credentials travel in the inline <auth-user-pass>
+        block either way, so the line bought nothing."""
+        profile = _one(_inbound())
+        assert "auth-nocache" not in profile
+        assert "<auth-user-pass>" in profile
 
     def test_no_server_key_or_private_key(self):
         profile = _one(_inbound())
@@ -238,9 +247,10 @@ class TestRender:
 
         ovpn = _render(conf)["openvpn-udp.ovpn"].decode()
 
-        for line in ("client", "dev tun", "proto udp", "remote-cert-tls server", "auth-nocache", "verb 3"):
+        for line in ("client", "dev tun", "proto udp", "remote-cert-tls server", "verb 3"):
             assert re.search(rf"^{re.escape(line)}$", ovpn, re.MULTILINE), line
         assert "nobind" in ovpn
+        assert "auth-nocache" not in ovpn
 
     def test_cipher_and_auth_match_the_server(self):
         conf = _conf()
@@ -369,13 +379,16 @@ class TestOnlyThisUsersCredentials:
 
 
 class TestSplitVariantStaysAsItWas:
-    """`?variant=split` is the OpenWrt / OpenVPN 2.4 / 2.5 way. Nothing about it changes, to the byte."""
+    """`?variant=split` is the OpenWrt / OpenVPN 2.4 / 2.5 way. Nothing about it changes, to the byte — except
+    once: on 2026-12-21 `auth-nocache` was dropped from both .ovpn files, because it made the app forget the
+    password and every automatic reconnect then died with "missing password". The digests below are of the files
+    since then; the two auth files never changed."""
 
     GOLDEN: ClassVar[dict[str, str]] = {
         "openvpn-tcp.auth.txt": "1bc091c865b55a66ba0bd1ed8c9de0dd30a64939e9a59cb6355191b0e86ae3ee",
-        "openvpn-tcp.ovpn": "423a5927d4f0d1eda1b355a6622bcdc4122c3a3a5cc14bd3b8c5beb2e6012852",
+        "openvpn-tcp.ovpn": "bbf076dcba7f9a0d39d6066b433ade10a2277fbefad4121b5e610af0947e8aa1",
         "openvpn-udp.auth.txt": "1bc091c865b55a66ba0bd1ed8c9de0dd30a64939e9a59cb6355191b0e86ae3ee",
-        "openvpn-udp.ovpn": "a6fae018110af17b1cab9178b6473aeb8830ec9baac1c0ee87041a369550f036",
+        "openvpn-udp.ovpn": "8c427be61e5873e912f7b883f42b42af92c553f7d2c3955e30ce6caa7af5372e",
     }
 
     def test_every_file_in_the_zip_is_byte_identical_to_the_first_release(self):

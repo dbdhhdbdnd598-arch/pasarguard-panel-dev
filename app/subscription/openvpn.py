@@ -172,13 +172,14 @@ def _client_lines(
     connection are written into each <connection> block by ``_blocks``. A host's ``tun_mtu`` is the client's
     MTU, so it is written there and takes the place of the server's.
     """
-    # auth-nocache: the client asks for the credentials again rather than keeping them in memory.
+    # No auth-nocache: it makes the app forget the password after the first connection, so the next automatic
+    # reconnect dies with "missing password" and the user stays off until they reconnect by hand. The
+    # credentials sit in the inline <auth-user-pass> block either way, so the line protected nothing.
     lines = [
         "client",
         "dev tun",
         "nobind",
         "remote-cert-tls server",
-        "auth-nocache",
         f"proto {protocol}",
         f"cipher {cipher}",
         f"auth {auth}",

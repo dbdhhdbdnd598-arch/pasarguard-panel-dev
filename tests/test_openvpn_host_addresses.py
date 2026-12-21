@@ -98,15 +98,17 @@ def _all_routes(hosts, settings=None):
 
 
 # --- one host, one address: the bytes it gave before, on every route ---
+# Re-recorded once, on 2026-12-21, when auth-nocache was dropped from the files (it made every automatic
+# reconnect fail with "missing password"). Nothing else in them changed.
 GOLDEN_ONE_HOST: dict[str, str] = {
-    "inline-udp": "54a919351509730bb6213246fc46e07e5cb1307de394bdec590e6bb700b5425e",
-    "core-udp": "54a919351509730bb6213246fc46e07e5cb1307de394bdec590e6bb700b5425e",
-    "all-udp": "54a919351509730bb6213246fc46e07e5cb1307de394bdec590e6bb700b5425e",
-    "inline-tcp": "3b2ba14f3b481a9b7aba826e44ea5c596a3e9029436e21553b2cc22b4b423e80",
+    "inline-udp": "896ada1f743d3344ed529bbc57a6ea742b5b7d0dc9d00b0919017abd2fc7bd7a",
+    "core-udp": "896ada1f743d3344ed529bbc57a6ea742b5b7d0dc9d00b0919017abd2fc7bd7a",
+    "all-udp": "896ada1f743d3344ed529bbc57a6ea742b5b7d0dc9d00b0919017abd2fc7bd7a",
+    "inline-tcp": "251a64cee7b3201b3054d76732742aa82cc86d69df782a3bb9f97b165f817c0c",
     # Before this release the ?core= file of a tcp host alone opened with "proto udp" and overrode it in
     # the block; it is the file the default and /all routes serve that is kept, on every route.
-    "core-tcp": "3b2ba14f3b481a9b7aba826e44ea5c596a3e9029436e21553b2cc22b4b423e80",
-    "all-tcp": "3b2ba14f3b481a9b7aba826e44ea5c596a3e9029436e21553b2cc22b4b423e80",
+    "core-tcp": "251a64cee7b3201b3054d76732742aa82cc86d69df782a3bb9f97b165f817c0c",
+    "all-tcp": "251a64cee7b3201b3054d76732742aa82cc86d69df782a3bb9f97b165f817c0c",
 }
 
 
