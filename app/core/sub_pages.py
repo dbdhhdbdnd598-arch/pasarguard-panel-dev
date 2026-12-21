@@ -77,10 +77,10 @@ CATALOG: tuple[CatalogPage, ...] = (
         author="Vasl",
         homepage="https://github.com/dbdhhdbdnd598-arch/vasl-sub-page",
         license=None,
-        version="v1.0.0",
-        download_url="https://github.com/dbdhhdbdnd598-arch/vasl-sub-page/releases/download/v1.0.0/index.html",
-        sha256="30bb54956303135793d94499b6d685c75eff1ced1b00dafb8f38f10a95b1e07d",
-        size=851211,
+        version="v1.0.3",
+        download_url="https://github.com/dbdhhdbdnd598-arch/vasl-sub-page/releases/download/v1.0.3/index.html",
+        sha256="5f2a601f0a0e532d8e4924c86bda0fba80bee513baf056542a195719c6935f8a",
+        size=852030,
         description={
             "en": (
                 "Persian RTL page with a ticket-style usage card, separate tabs for configs, WireGuard, "

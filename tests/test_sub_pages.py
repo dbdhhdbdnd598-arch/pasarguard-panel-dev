@@ -410,7 +410,7 @@ def test_the_vasl_page_is_the_first_choice_of_the_gallery():
     assert vasl.name == "وصل" or vasl.name == "Vasl"
     assert vasl.homepage == "https://github.com/dbdhhdbdnd598-arch/vasl-sub-page"
     assert vasl.download_url == (
-        "https://github.com/dbdhhdbdnd598-arch/vasl-sub-page/releases/download/v1.0.0/index.html"
+        "https://github.com/dbdhhdbdnd598-arch/vasl-sub-page/releases/download/v1.0.3/index.html"
     )
     assert vasl.marzban is None
     assert sub_pages.is_slug(vasl.slug)
