@@ -1,11 +1,13 @@
 import asyncio
 from datetime import UTC, datetime as dt, timedelta as td
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import notification, scheduler
 from app.db import GetDB
 from app.db.crud.user import (
+    _review_user_select_stmt,
     bulk_create_notification_reminders,
     get_active_to_expire_users,
     get_active_to_limited_users,
@@ -36,6 +38,8 @@ from config import job_settings, runtime_settings
 
 logger = get_logger("review-users")
 user_operator = UserOperation(operator_type=OperatorType.SYSTEM)
+# The most users one usage write limits under one lock.
+USER_LIMIT_BATCH_SIZE = 500
 
 
 async def _notify_status_change(
@@ -112,6 +116,51 @@ async def limit_users_job():
     async with GetDB() as db:
         if limited_users := await get_active_to_limited_users(db):
             await apply_status_changes(db, limited_users, UserStatus.limited)
+
+
+async def limit_users_under_lock(user_ids: list[int]) -> int:
+    """Limit the given users that crossed their data limit, under a row lock.
+
+    Called right after a usage write named them, so a user is cut when the
+    traffic that crossed the limit lands rather than on the next review tick.
+    Users with a next plan are left to that tick, which walks them one by one.
+    """
+    ordered = sorted({int(user_id) for user_id in user_ids})
+    limited: list[User] = []
+    async with GetDB() as db:
+        for start in range(0, len(ordered), USER_LIMIT_BATCH_SIZE):
+            batch = ordered[start : start + USER_LIMIT_BATCH_SIZE]
+            locked_ids = (
+                (
+                    await db.execute(
+                        select(User.id)
+                        .where(User.id.in_(batch), User.status == UserStatus.active, User.is_limited)
+                        .order_by(User.id)
+                        .with_for_update()
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not locked_ids:
+                continue
+            locked = (await db.execute(_review_user_select_stmt().where(User.id.in_(locked_ids)))).unique().scalars()
+            limited.extend(user for user in locked if user.next_plan is None)
+        await apply_status_changes(db, limited, UserStatus.limited)
+    return len(limited)
+
+
+async def enforce_user_limits_now(user_ids: list[int]) -> int:
+    """Limit the overused users among user_ids now; failures are logged, never raised.
+
+    Traffic totals are authoritative, so a failure here must not abort the usage cycle:
+    the review tick limits the user later anyway.
+    """
+    try:
+        return await limit_users_under_lock(user_ids)
+    except Exception:
+        logger.exception("Failed to limit overused users after usage recording")
+        return 0
 
 
 async def remove_on_hold_users(db: AsyncSession, db_users: list[User]):

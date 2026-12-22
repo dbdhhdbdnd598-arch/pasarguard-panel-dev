@@ -29,8 +29,9 @@ from app.db.models import (
     NodeUserUsage,
     System,
     User,
+    UserStatus,
 )
-from app.jobs import record_usages
+from app.jobs import record_usages, review_users
 from app.models.proxy import ProxyTable
 from app.models.settings import General, UsageSettings
 from app.operation import admin_sync
@@ -732,6 +733,79 @@ async def test_record_user_usages_limits_overused_admin(monkeypatch: pytest.Monk
         assert admin_status.scalar_one() == AdminStatus.limited
 
     remove_users.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_record_user_usages_limits_an_overused_user_without_the_scheduler_tick(
+    monkeypatch: pytest.MonkeyPatch, session_factory
+):
+    """A user past their data limit is cut when the traffic that crossed it is written, not on the next
+    review tick: otherwise they keep using the service for up to review_users_interval."""
+    async with session_factory() as session:
+        user = User(username="overused", data_limit=100, proxy_settings=ProxyTable().dict(no_obj=True))
+        node = Node(
+            name="node-1",
+            address="10.0.0.1",
+            port=1000,
+            api_port=1001,
+            server_ca="ca1",
+            api_key="key1",
+            core_config_id=None,
+        )
+        session.add_all([user, node])
+        await session.flush()
+        user_id, node_id = user.id, node.id
+        await session.commit()
+
+    monkeypatch.setattr(
+        record_usages.node_manager, "get_healthy_nodes", AsyncMock(return_value=[(node_id, DummyNode(node_id))])
+    )
+
+    async def fake_get_users_stats(_: DummyNode, node_id: int | None = None):
+        return [{"uid": str(user_id), "value": 150}]
+
+    monkeypatch.setattr(record_usages, "get_users_stats", fake_get_users_stats)
+    _patch_record_node_usage(monkeypatch, False)
+
+    dispatched = []
+    monkeypatch.setattr(
+        review_users, "sync_users", lambda users, **kwargs: dispatched.append([u.id for u in users]) or asyncio.sleep(0)
+    )
+    monkeypatch.setattr(review_users, "GetDB", session_factory)
+
+    await record_usages.record_user_usages()
+
+    async with session_factory() as session:
+        status_value = await session.execute(select(User.status).where(User.id == user_id))
+    assert status_value.scalar_one() == UserStatus.limited
+    assert dispatched == [[user_id]], "the limited user must reach the nodes as a removal"
+
+
+@pytest.mark.asyncio
+async def test_limit_users_under_lock_limits_only_active_overused_users(monkeypatch, session_factory):
+    async with session_factory() as session:
+        over = User(username="over", data_limit=100, used_traffic=150, proxy_settings=ProxyTable().dict(no_obj=True))
+        under = User(username="under", data_limit=100, used_traffic=50, proxy_settings=ProxyTable().dict(no_obj=True))
+        already = User(
+            username="already",
+            data_limit=100,
+            used_traffic=150,
+            status=UserStatus.limited,
+            proxy_settings=ProxyTable().dict(no_obj=True),
+        )
+        session.add_all([over, under, already])
+        await session.commit()
+        ids = [over.id, under.id, already.id]
+
+    dispatched = []
+    monkeypatch.setattr(
+        review_users, "sync_users", lambda users, **kwargs: dispatched.append([u.id for u in users]) or asyncio.sleep(0)
+    )
+    # The job opens its own session; point it at this test's database.
+    monkeypatch.setattr(review_users, "GetDB", session_factory)
+
+    assert await review_users.limit_users_under_lock(ids) == 1
+    assert dispatched == [[ids[0]]]
 
 
 @pytest.mark.asyncio

@@ -1180,6 +1180,13 @@ async def _write_user_usage(api_params: dict, usage_coefficient: dict) -> None:
                 # preferable to aborting the rest of the usage accounting cycle.
                 logger.exception("Failed to update throttled user online timestamps")
         logger.debug(f"Updated {len(valid_users_usage)} users")
+        # A user the write just pushed past their data limit is cut now, not on
+        # the next review tick. Imported at call time: app.jobs loads its
+        # modules itself, and a module-level import from an earlier one in
+        # that order would bind a half-initialised copy of review_users.
+        from app.jobs.review_users import enforce_user_limits_now
+
+        await enforce_user_limits_now([int(usage["uid"]) for usage in valid_users_usage])
 
     # Update Admin table with concurrency control
     if admin_usage:
