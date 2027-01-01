@@ -8,6 +8,9 @@ export type Brand = {
 
 export const DEFAULT_BRAND: Brand = { name: 'PasarGuard', logo: null }
 
+// Absolute: the dashboard is served under /dashboard/, and every other call the SPA makes is /api/…
+export const BRAND_URL = '/api/brand'
+
 const listeners = new Set<() => void>()
 let current: Brand = DEFAULT_BRAND
 
@@ -42,7 +45,7 @@ export function subscribeBrand(listener: () => void): () => void {
 /** Ask the panel once. A panel that cannot be reached leaves the dashboard as it ships. */
 export async function fetchBrand(): Promise<Brand> {
   try {
-    const response = await fetch('api/brand', { headers: { accept: 'application/json' } })
+    const response = await fetch(BRAND_URL, { headers: { accept: 'application/json' } })
     if (!response.ok) {
       applyBrand(DEFAULT_BRAND)
       return DEFAULT_BRAND

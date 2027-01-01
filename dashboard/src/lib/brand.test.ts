@@ -49,6 +49,19 @@ describe('the brand', () => {
     expect(brandName()).toBe('PasarGuard')
   })
 
+  test('the panel is asked at the root, not under the dashboard path', async () => {
+    let asked = ''
+    globalThis.fetch = (async (url: string) => {
+      asked = String(url)
+      return new Response(JSON.stringify(DEFAULT_BRAND), { headers: { 'content-type': 'application/json' }, status: 200 })
+    }) as unknown as typeof fetch
+
+    await fetchBrand()
+
+    // the SPA lives under /dashboard/; a relative path would resolve to /dashboard/api/brand
+    expect(asked).toBe('/api/brand')
+  })
+
   test('fetchBrand returns what the panel answered', async () => {
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ name: 'UDP | NENIX', logo: null }), {
