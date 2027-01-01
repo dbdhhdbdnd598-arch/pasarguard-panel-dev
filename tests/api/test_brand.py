@@ -1,0 +1,83 @@
+"""The dashboard's brand (its name and logo) is public: the login page shows it before anyone is signed in."""
+
+from pathlib import Path
+
+from fastapi import status
+
+from tests.api import client
+
+
+def test_brand_defaults_to_the_panel_name():
+    response = client.get("/api/brand")
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json() == {"name": "PasarGuard", "logo": None}
+
+
+def test_brand_name_follows_the_environment(monkeypatch):
+    monkeypatch.setattr("app.routers.home.dashboard_settings.name", "UDP | NENIX")
+
+    response = client.get("/api/brand")
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json()["name"] == "UDP | NENIX"
+
+
+def test_brand_name_is_trimmed_and_empty_means_default(monkeypatch):
+    monkeypatch.setattr("app.routers.home.dashboard_settings.name", "  UDP | NENIX  ")
+    assert client.get("/api/brand").json()["name"] == "UDP | NENIX"
+
+    monkeypatch.setattr("app.routers.home.dashboard_settings.name", "   ")
+    assert client.get("/api/brand").json()["name"] == "PasarGuard"
+
+
+def test_brand_logo_is_the_overridden_file_when_one_is_installed(monkeypatch, tmp_path):
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path)
+    assert client.get("/api/brand").json()["logo"] is None
+
+    (tmp_path / "logo.png").write_bytes(b"png")
+    monkeypatch.setattr("app.routers.home.dashboard_settings.name", "PasarGuard")
+    assert client.get("/api/brand").json()["logo"] == "/statics/favicon/logo.png"
+
+
+def _static_app_with_shipped_logo(tmp_path):
+    """A dashboard static mount as the panel makes one, over a build dir holding the shipped logo."""
+    from fastapi import FastAPI
+
+    from dashboard import DashboardStaticFiles
+
+    statics = tmp_path / "statics"
+    (statics / "favicon").mkdir(parents=True)
+    (statics / "favicon" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\nshipped")
+    (statics / "favicon" / "logo-dark.png").write_bytes(b"\x89PNG\r\n\x1a\nshipped-dark")
+    app = FastAPI()
+    app.mount("/statics/", DashboardStaticFiles(directory=statics, html=True), name="statics")
+    return app
+
+
+def test_installed_logo_is_served_in_place_of_the_shipped_one(monkeypatch, tmp_path):
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+    (tmp_path / "brand").mkdir()
+    (tmp_path / "brand" / "logo.png").write_bytes(b"the operator's logo")
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(_static_app_with_shipped_logo(tmp_path)) as c:
+        assert c.get("/statics/favicon/logo.png").content == b"the operator's logo"
+        # the file the operator did not replace still comes from the image
+        assert c.get("/statics/favicon/logo-dark.png").content == b"\x89PNG\r\n\x1a\nshipped-dark"
+
+
+def test_without_an_installed_logo_everything_comes_from_the_image(monkeypatch, tmp_path):
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(_static_app_with_shipped_logo(tmp_path)) as c:
+        assert c.get("/statics/favicon/logo.png").content == b"\x89PNG\r\n\x1a\nshipped"
+
+
+def test_brand_dir_is_the_panel_data_directory_by_default():
+    import dashboard
+
+    assert dashboard.brand_dir == Path("/var/lib/pasarguard/brand")

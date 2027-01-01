@@ -12,11 +12,28 @@ from config import dashboard_settings, runtime_settings, server_settings
 base_dir = Path(__file__).parent
 build_dir = base_dir / "build"
 statics_dir = build_dir / "statics"
+# The logo an operator installs for this panel lives here, in the panel's data directory, so it
+# changes without a new image. Same file names as the shipped ones under statics/favicon/.
+brand_dir = Path(os.environ.get("DASHBOARD_BRAND_DIR") or "/var/lib/pasarguard/brand")
+BRAND_FILES = ("logo.png", "logo-dark.png", "logo-pwa.png", "logo.svg", "logo-dark.svg")
 NO_CACHE_FILENAMES = {"index.html", "404.html", "sw.js", "manifest.webmanifest"}
 HASHED_ASSET_RE = re.compile(r".+-[A-Za-z0-9_-]{6,}\.[A-Za-z0-9]+$")
 
 
+def brand_logo_installed() -> bool:
+    """Whether the operator installed a logo of their own for the dark theme (the one the sidebar shows)."""
+    return (brand_dir / "logo.png").is_file()
+
+
 class DashboardStaticFiles(StaticFiles):
+    def lookup_path(self, path):
+        # A brand file replaces the shipped one with the same name under favicon/.
+        if path.startswith("favicon/") and path.removeprefix("favicon/") in BRAND_FILES:
+            candidate = brand_dir / path.removeprefix("favicon/")
+            if candidate.is_file():
+                return str(candidate), candidate.stat()
+        return super().lookup_path(path)
+
     def file_response(self, full_path, stat_result, scope, status_code=200):
         response = super().file_response(full_path, stat_result, scope, status_code)
         file_name = Path(full_path).name

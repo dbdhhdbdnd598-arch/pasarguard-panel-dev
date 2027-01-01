@@ -85,6 +85,9 @@ class ServerSettings(EnvSettings):
 class DashboardSettings(EnvSettings):
     path: str = Field(default="/dashboard/", validation_alias="DASHBOARD_PATH")
     vite_base_api: str = Field(default="/", validation_alias="VITE_BASE_API")
+    # What the dashboard calls itself in the browser tab, the sidebar and the footer. The product's
+    # own name is the default, so a panel that does not set it looks like every other.
+    name: str = Field(default="PasarGuard", validation_alias="PANEL_NAME")
 
 
 class NatsSettings(EnvSettings):
