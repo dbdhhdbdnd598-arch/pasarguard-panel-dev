@@ -148,3 +148,30 @@ def test_the_logo_is_replaced_under_the_dashboard_path_too(monkeypatch, tmp_path
     with TestClient(app) as c:
         assert c.get("/dashboard/statics/favicon/logo.png").content == b"the operator's logo"
         assert c.get("/statics/favicon/logo.png").content == b"the operator's logo"
+
+
+def test_the_shipped_files_keep_their_cache_and_only_the_installed_ones_are_uncached(monkeypatch, tmp_path):
+    # An operator who installed nothing must get exactly the caching the dashboard ships with.
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+    build = tmp_path / "build"
+    (build / "statics" / "favicon").mkdir(parents=True)
+    (build / "statics" / "favicon" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\nshipped-logo")
+    (build / "statics" / "favicon" / "android-chrome-192x192.png").write_bytes(b"\x89PNG\r\n\x1a\nshipped-icon")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dashboard import DashboardStaticFiles
+
+    app = FastAPI()
+    app.mount("/dashboard/", DashboardStaticFiles(directory=build, html=True), name="dashboard")
+
+    with TestClient(app) as c:
+        assert c.get("/dashboard/statics/favicon/logo.png").headers["cache-control"] == "public, max-age=3600"
+        # only the logo is installed; the icon still comes from the image with its own cache
+        (tmp_path / "brand").mkdir()
+        (tmp_path / "brand" / "logo.png").write_bytes(b"the operator's logo")
+        assert c.get("/dashboard/statics/favicon/logo.png").headers["cache-control"] == "no-cache"
+        assert (
+            c.get("/dashboard/statics/favicon/android-chrome-192x192.png").headers["cache-control"]
+            == "public, max-age=31536000, immutable"
+        )
