@@ -15,7 +15,18 @@ statics_dir = build_dir / "statics"
 # The logo an operator installs for this panel lives here, in the panel's data directory, so it
 # changes without a new image. Same file names as the shipped ones under statics/favicon/.
 brand_dir = Path(os.environ.get("DASHBOARD_BRAND_DIR") or "/var/lib/pasarguard/brand")
-BRAND_FILES = ("logo.png", "logo-dark.png", "logo-pwa.png", "logo.svg", "logo-dark.svg")
+BRAND_FILES = (
+    "logo.png",
+    "logo-dark.png",
+    "logo-pwa.png",
+    "android-chrome-192x192.png",
+    "android-chrome-512x512.png",
+    "apple-touch-icon.png",
+    "mstile-150x150.png",
+    "mstile-310x310.png",
+    "mstile-70x70.png",
+    "favicon.ico",
+)
 NO_CACHE_FILENAMES = {"index.html", "404.html", "sw.js", "manifest.webmanifest"}
 HASHED_ASSET_RE = re.compile(r".+-[A-Za-z0-9_-]{6,}\.[A-Za-z0-9]+$")
 
@@ -73,6 +84,24 @@ def build():
         html = file.read()
     with open(build_dir / "404.html", "w") as file:
         file.write(html)
+    assert_logos_not_precached(build_dir)
+
+
+# The service worker precaches what its globPatterns match and never asks the server for those
+# files again. The brand files are the operator's to replace outside the image, so a precached copy
+# would outlive every replacement: the build refuses to ship one.
+PRECACHED_BRAND_RE = re.compile(
+    r"statics/favicon/(?:logo(?:-dark|-pwa)?\.png|android-chrome-\d+x\d+\.png|apple-touch-icon\.png|mstile-\d+x\d+\.png|favicon\.ico)"
+)
+
+
+def assert_logos_not_precached(directory: Path) -> None:
+    sw = directory / "sw.js"
+    if not sw.is_file():
+        return
+    precached = PRECACHED_BRAND_RE.findall(sw.read_text())
+    if precached:
+        raise RuntimeError(f"the service worker precaches brand files: {', '.join(precached)}")
 
 
 def run_dev():

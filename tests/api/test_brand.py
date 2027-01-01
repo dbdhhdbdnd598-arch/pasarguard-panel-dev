@@ -107,3 +107,17 @@ def test_the_shipped_logo_keeps_its_hour_of_cache(monkeypatch, tmp_path):
         response = c.get("/statics/favicon/logo.png")
 
     assert response.headers["cache-control"] == "public, max-age=3600"
+
+
+def test_installed_phone_icons_are_served_in_place_of_the_shipped_ones(monkeypatch, tmp_path):
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+    (tmp_path / "brand").mkdir()
+    (tmp_path / "brand" / "android-chrome-192x192.png").write_bytes(b"the operator's icon")
+    (tmp_path / "brand" / "favicon.ico").write_bytes(b"the operator's favicon")
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(_static_app_with_shipped_logo(tmp_path)) as c:
+        assert c.get("/statics/favicon/android-chrome-192x192.png").content == b"the operator's icon"
+        assert c.get("/statics/favicon/favicon.ico").content == b"the operator's favicon"
+        assert c.get("/statics/favicon/android-chrome-192x192.png").headers["cache-control"] == "no-cache"

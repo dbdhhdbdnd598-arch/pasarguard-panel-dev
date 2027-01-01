@@ -80,7 +80,15 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        globIgnores: ['statics/editor.api*.js', 'statics/ts.worker*.js'],
+        globIgnores: [
+          'statics/editor.api*.js',
+          'statics/ts.worker*.js',
+          'statics/favicon/logo*.png',
+          'statics/favicon/android-chrome-*.png',
+          'statics/favicon/apple-touch-icon.png',
+          'statics/favicon/mstile-*.png',
+          'statics/favicon/favicon.ico',
+        ],
         // Preserve the shell offline without downloading every lazy chunk on install.
         manifestTransforms: [
           async entries => ({
