@@ -52,7 +52,7 @@
   "pasarguard": "PasarGuard",
   "dashboard": "Dashboard",
   "master": "Overall",
-  "dashboardDescription": "PasarGuard Management Dashboard",
+  "dashboardDescription": "{{brand}} Management Dashboard",
   "default": "Default",
   "unlimited": "Unlimited",
   "active": "active",

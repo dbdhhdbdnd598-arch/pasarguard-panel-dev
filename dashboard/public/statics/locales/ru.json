@@ -48,7 +48,7 @@
   "pasarguard": "PasarGuard",
   "dashboard": "Панель управления",
   "master": "Общее",
-  "dashboardDescription": "Панель управления PasarGuard",
+  "dashboardDescription": "Панель управления {{brand}}",
   "default": "По умолчанию",
   "unlimited": "Без ограничений",
   "active": "активный",

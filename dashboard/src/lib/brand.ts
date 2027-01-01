@@ -35,6 +35,11 @@ export function brandName(): string {
   return current.name
 }
 
+/** Fill the {{brand}} slot of a translated sentence with the panel's name, as i18next would. */
+export function brandDescription(sentence: string): string {
+  return sentence.split('{{brand}}').join(current.name)
+}
+
 export function subscribeBrand(listener: () => void): () => void {
   listeners.add(listener)
   return () => {

@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { getDocsUrl } from '@/utils/docs-url'
+import { brandDescription } from '@/lib/brand'
 import Snowfall from '@/components/common/snowfall'
 import { cn } from '@/lib/utils'
 import { HelpCircle, LucideIcon, Plus } from 'lucide-react'
@@ -34,7 +35,7 @@ export default function PageHeader({ title, description, buttonText, onButtonCli
       <Snowfall className="snowfall--header" />
       <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-y-1">
         <div className="flex min-w-0 items-center gap-2.5">
-          <h1 className="truncate text-xl sm:text-2xl font-semibold tracking-tight">{t(title)}</h1>
+          <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{t(title)}</h1>
           {titleAction ?? (
             <TooltipProvider>
               <Tooltip>
@@ -56,7 +57,7 @@ export default function PageHeader({ title, description, buttonText, onButtonCli
             </TooltipProvider>
           )}
         </div>
-        {description && <span className="text-muted-foreground text-sm leading-relaxed whitespace-normal">{t(description)}</span>}
+        {description && <span className="text-muted-foreground text-sm leading-relaxed whitespace-normal">{brandDescription(t(description))}</span>}
       </div>
       {buttonText && onButtonClick && (
         <div className="relative z-10 shrink-0">
