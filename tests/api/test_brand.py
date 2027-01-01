@@ -121,3 +121,30 @@ def test_installed_phone_icons_are_served_in_place_of_the_shipped_ones(monkeypat
         assert c.get("/statics/favicon/android-chrome-192x192.png").content == b"the operator's icon"
         assert c.get("/statics/favicon/favicon.ico").content == b"the operator's favicon"
         assert c.get("/statics/favicon/android-chrome-192x192.png").headers["cache-control"] == "no-cache"
+
+
+def test_the_logo_is_replaced_under_the_dashboard_path_too(monkeypatch, tmp_path):
+    # The sidebar builds its URL from window.location.pathname, so it asks for the logo under
+    # /dashboard/statics/favicon/logo.png; the mount there must serve the brand file as well.
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+    (tmp_path / "brand").mkdir()
+    (tmp_path / "brand" / "logo.png").write_bytes(b"the operator's logo")
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dashboard import DashboardStaticFiles
+
+    statics = tmp_path / "statics"
+    (statics / "favicon").mkdir(parents=True)
+    (statics / "favicon" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\nshipped")
+    build = tmp_path / "build"
+    (build / "statics" / "favicon").mkdir(parents=True)
+    (build / "statics" / "favicon" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\nshipped")
+    app = FastAPI()
+    app.mount("/dashboard/", DashboardStaticFiles(directory=build, html=True), name="dashboard")
+    app.mount("/statics/", DashboardStaticFiles(directory=statics, html=True), name="statics")
+
+    with TestClient(app) as c:
+        assert c.get("/dashboard/statics/favicon/logo.png").content == b"the operator's logo"
+        assert c.get("/statics/favicon/logo.png").content == b"the operator's logo"

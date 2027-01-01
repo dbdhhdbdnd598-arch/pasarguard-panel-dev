@@ -38,9 +38,15 @@ def brand_logo_installed() -> bool:
 
 class DashboardStaticFiles(StaticFiles):
     def lookup_path(self, path):
-        # A brand file replaces the shipped one with the same name under favicon/.
-        if path.startswith("favicon/") and path.removeprefix("favicon/") in BRAND_FILES:
-            candidate = brand_dir / path.removeprefix("favicon/")
+        # A brand file replaces the shipped one with the same name under favicon/. The same class
+        # serves the build under /dashboard/ (path: statics/favicon/<name>) and the statics
+        # directory under /statics/ (path: favicon/<name>), and the sidebar asks for the logo
+        # under the former.
+        brand_file = next(
+            (name for name in BRAND_FILES if path in (f"favicon/{name}", f"statics/favicon/{name}")), None
+        )
+        if brand_file:
+            candidate = brand_dir / brand_file
             if candidate.is_file():
                 return str(candidate), candidate.stat()
         return super().lookup_path(path)
