@@ -38,7 +38,10 @@ class DashboardStaticFiles(StaticFiles):
         response = super().file_response(full_path, stat_result, scope, status_code)
         file_name = Path(full_path).name
 
-        if file_name in NO_CACHE_FILENAMES:
+        if Path(full_path).parent == brand_dir and file_name in BRAND_FILES:
+            # The operator may replace the file at any time; a cached copy would outlive it.
+            response.headers["Cache-Control"] = "no-cache"
+        elif file_name in NO_CACHE_FILENAMES:
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"

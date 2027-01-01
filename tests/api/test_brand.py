@@ -81,3 +81,29 @@ def test_brand_dir_is_the_panel_data_directory_by_default():
     import dashboard
 
     assert dashboard.brand_dir == Path("/var/lib/pasarguard/brand")
+
+
+def test_an_installed_logo_is_not_cached_so_replacing_the_file_shows_at_once(monkeypatch, tmp_path):
+    # A cached brand logo is the one the operator just replaced, for an hour.
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+    (tmp_path / "brand").mkdir()
+    (tmp_path / "brand" / "logo.png").write_bytes(b"the operator's logo")
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(_static_app_with_shipped_logo(tmp_path)) as c:
+        response = c.get("/statics/favicon/logo.png")
+
+    assert "no-cache" in response.headers["cache-control"]
+    assert "3600" not in response.headers["cache-control"]
+
+
+def test_the_shipped_logo_keeps_its_hour_of_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr("dashboard.brand_dir", tmp_path / "brand")
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(_static_app_with_shipped_logo(tmp_path)) as c:
+        response = c.get("/statics/favicon/logo.png")
+
+    assert response.headers["cache-control"] == "public, max-age=3600"
