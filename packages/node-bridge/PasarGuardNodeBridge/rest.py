@@ -7,17 +7,38 @@ from types import TracebackType
 from typing import Any, NoReturn, Self, TypeVar, overload
 
 import aiohttp
+from aiohttp.http_exceptions import BadStatusLine
 from google.protobuf.message import DecodeError, Message
 
 from PasarGuardNodeBridge.abstract_node import PasarGuardNode
 from PasarGuardNodeBridge.aiohttp_compat import BufferedStatusError, LazyClientSession, buffer_response, make_timeout
 from PasarGuardNodeBridge.common import service_pb2 as service
 from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError, mask_secrets
+from PasarGuardNodeBridge.log_stream import deliver_stream_error
 from PasarGuardNodeBridge.storage import LifecycleOperation, LifecycleStatus
 from PasarGuardNodeBridge.tls import verification_error_detail
 from PasarGuardNodeBridge.utils import format_host_for_url
 
 ProtoMessageT = TypeVar("ProtoMessageT", bound=Message)
+
+NOT_HTTP1 = (
+    "Protocol error: the answer is not HTTP/1.1, which the REST API needs. "
+    "Check the port, and that a reverse proxy in front of the node does not answer with HTTP/2"
+)
+
+
+def _is_not_http1(error: BaseException) -> bool:
+    """True if the answer had no HTTP/1.x status line. aiohttp reports that as status 400, which nobody sent."""
+    if not isinstance(error, aiohttp.ClientResponseError):
+        return False
+    parse_error = error.__cause__
+    status_error = getattr(parse_error, "__cause__", None) or parse_error
+    if not isinstance(status_error, BadStatusLine):
+        return False
+    if status_error.line:
+        return not status_error.line.startswith("HTTP/1.")
+    # aiohttp's C parser leaves line empty and shows the received bytes in the diagnostic.
+    return not any(line.lstrip().startswith(("b'HTTP/1.", 'b"HTTP/1.')) for line in status_error.message.splitlines())
 
 
 class Node(PasarGuardNode):
@@ -108,6 +129,8 @@ class Node(PasarGuardNode):
             raise NodeAPIError(code=-2, detail=f"Network error: {error}")
         elif isinstance(error, BufferedStatusError):
             raise NodeAPIError(code=error.response.status_code, detail=f"HTTP error: {error.response.text}")
+        elif _is_not_http1(error):
+            raise NodeAPIError(code=-2, detail=NOT_HTTP1)
         elif isinstance(error, aiohttp.ClientResponseError):
             raise NodeAPIError(code=error.status, detail=f"HTTP error: {error.message}")
         else:
@@ -293,6 +316,28 @@ class Node(PasarGuardNode):
             proto_response_class=service.LatencyResponse,
         )
 
+    async def test_outbounds(
+        self,
+        outbounds: str,
+        tags: list[str],
+        mode: str = "http",
+        url: str = "https://www.google.com/generate_204",
+        dns: str = "",
+        test_timeout: int = 10,
+        timeout: int | None = None,
+    ) -> service.OutboundTestResponse | None:
+        # On top of the test itself, the node needs time to start a core and to look up the exit address.
+        timeout = timeout or test_timeout + 20
+        return await self._make_request(
+            method="POST",
+            endpoint="outbounds/test",
+            timeout=timeout,
+            proto_message=service.OutboundTestRequest(
+                outbounds=outbounds, tags=tags, mode=mode, url=url, dns=dns, timeout=test_timeout
+            ),
+            proto_response_class=service.OutboundTestResponse,
+        )
+
     async def get_user_online_stats(self, email: str, timeout: int | None = None) -> service.OnlineStatResponse | None:
         timeout = timeout or self._default_timeout
         return await self._make_request(
@@ -391,9 +436,9 @@ class Node(PasarGuardNode):
                     return []
             except Exception as e:
                 error_type = type(e).__name__
+                error_text = NOT_HTTP1 if _is_not_http1(e) else mask_secrets(str(e), users)
                 self.logger.warning(
-                    f"[{self.name}] Chunked REST sync failed for {len(users)} user(s) | "
-                    f"Error: {error_type} - {mask_secrets(str(e), users)}"
+                    f"[{self.name}] Chunked REST sync failed for {len(users)} user(s) | Error: {error_type} - {error_text}"
                 )
                 # The node answers 500 with its backend's error when it refused the batch. It answers
                 # "backend not initialized" or "backend is not started" (also 500) or 503 when no core
@@ -404,7 +449,9 @@ class Node(PasarGuardNode):
                     and e.response.status_code == 500
                     and detail not in ("backend not initialized", "backend is not started")
                 )
-                return FailedUsers(users, rejected=rejected, detail=mask_secrets(detail if rejected else str(e), users))
+                return FailedUsers(
+                    users, rejected=rejected, detail=mask_secrets(detail, users) if rejected else error_text
+                )
 
     async def list_routing_rules(self, timeout: int | None = None) -> service.RoutingRulesResponse | None:
         timeout = timeout or self._default_timeout
@@ -619,6 +666,7 @@ class Node(PasarGuardNode):
         """
         log_queue: asyncio.Queue[str | NodeAPIError] = asyncio.Queue(maxsize=max_queue_size)
         stream_task: asyncio.Task[None] | None = None
+        leaving = asyncio.Event()
 
         async def _receive_logs(response: aiohttp.ClientResponse) -> None:
             """Receive log messages from HTTP stream and put them in the queue."""
@@ -641,25 +689,31 @@ class Node(PasarGuardNode):
                                     await log_queue.put(line)
                                 except (asyncio.QueueEmpty, asyncio.QueueFull):
                                     pass
+                ending = NodeAPIError(-1, "Log stream ended by the node")
             except asyncio.CancelledError:
                 self.logger.debug(f"[{self.name}] Log stream receive task cancelled")
                 raise
-            except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError) as e:
-                # Stream was closed intentionally, this is expected during cleanup
-                self.logger.debug(f"[{self.name}] Log stream closed: {type(e).__name__}")
+            except (aiohttp.ClientPayloadError, aiohttp.ClientConnectionError) as e:
+                if leaving.is_set():
+                    # Stream was closed intentionally, this is expected during cleanup
+                    self.logger.debug(f"[{self.name}] Log stream closed: {type(e).__name__}")
+                    return
+                ending = NodeAPIError(-1, f"Log stream closed: {type(e).__name__} - {e!s}")
             except Exception as e:
-                error_type = type(e).__name__
-                self.logger.error(f"[{self.name}] Error receiving logs | Error: {error_type} - {e!s}")
+                if leaving.is_set():
+                    self.logger.debug(f"[{self.name}] Log stream closed | Error: {type(e).__name__} - {e!s}")
+                    return
                 # Convert exception to NodeAPIError and put directly into log queue
                 # so user gets immediate notification when reading
                 try:
                     self._handle_error(e)
                 except NodeAPIError as api_error:
-                    try:
-                        # Put error into log queue for immediate detection
-                        log_queue.put_nowait(api_error)
-                    except asyncio.QueueFull:
-                        pass
+                    ending = api_error
+            if leaving.is_set():
+                return
+            self.logger.warning(f"[{self.name}] Log stream ended | {ending.detail} (code {ending.code})")
+            # Put error into log queue for immediate detection
+            deliver_stream_error(log_queue, ending)
 
         response = None
         try:
@@ -683,6 +737,7 @@ class Node(PasarGuardNode):
                     if exc and not isinstance(exc, asyncio.CancelledError):
                         self._handle_error(exc)
             finally:
+                leaving.set()
                 # Cleanup: Close HTTP stream first to interrupt the content iterator.
                 if response is not None:
                     try:

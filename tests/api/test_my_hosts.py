@@ -503,7 +503,7 @@ def test_role_feature_switches_my_hosts_off_and_back_on(access_token):
     renamed = unique_name("renamed_by_operator")
     try:
         moved = client.put(
-            f"/api/user/{user['username']}/set_owner",
+            f"/api/user/by-username/{user['username']}/set_owner",
             params={"admin_username": operator["username"]},
             headers=owner_headers,
         )

@@ -23,6 +23,8 @@ def build_engine_options(settings: DatabaseSettings) -> dict[str, Any]:
     options: dict[str, Any] = {
         "connect_args": connect_args,
         "echo": settings.echo_queries,
+        # Keep values such as passwords out of logged errors, unless the admin asked to see the queries
+        "hide_parameters": not settings.echo_queries,
     }
     if not settings.is_sqlite:
         options.update(
@@ -67,10 +69,14 @@ elif database_settings.is_mysql:
     # GROUP_CONCAT output is cut at group_concat_max_len (1024 bytes by default on
     # MySQL); node payloads join every inbound tag of a user with it. 16 MiB is
     # far more than any user's tag list and valid on MySQL and MariaDB.
+    # Times are stored in UTC, while NOW() and CURRENT_TIMESTAMP follow the session
+    # time zone, which is the one of the server by default. An offset, unlike a
+    # name such as "UTC", does not need the time zone tables of the server.
     @event.listens_for(engine.sync_engine, "connect")
     def _set_mysql_session(dbapi_conn, _connection_record):
         cursor = dbapi_conn.cursor()
         cursor.execute("SET SESSION group_concat_max_len = 16777216")
+        cursor.execute("SET SESSION time_zone = '+00:00'")
         cursor.close()
 
 

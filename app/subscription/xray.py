@@ -20,10 +20,23 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import dumps_compact
+from .base import dumps_compact, uri_host
 from .share_links import SHARE_LINK_ERRORS, parse_share_link
 
 type OutboundResult = tuple[dict, list[dict]]
+
+
+def _native_multiplex(mux: dict | None, network: str | None) -> dict | None:
+    if not mux or not mux.get("enabled"):
+        return None
+    result = {
+        k: mux[k]
+        for k in ("maxInnerConns", "xudpMaxInnerConns", "maxReuseTimes", "xudpMaxReuseTimes", "xudpProxyUDP443")
+        if mux.get(k) is not None
+    }
+    if network == "xdrive" and result.get("xudpProxyUDP443") == "skip":
+        result.pop("xudpProxyUDP443")
+    return result
 
 
 class XrayConfiguration(BaseSubscription):
@@ -181,7 +194,10 @@ class XrayConfiguration(BaseSubscription):
     @staticmethod
     def _transport_xdrive(config: XDriveTransportConfig, path: str) -> dict:
         """Build XDrive transport settings using Xray's camelCase JSON keys."""
-        return config.model_dump(by_alias=True, exclude_none=True, exclude={"path", "host"})
+        settings = config.model_dump(by_alias=True, exclude_none=True, exclude={"path", "host"})
+        if settings.get("service") == "Google Drive":
+            settings["service"] = "google-drive"
+        return settings
 
     def _xhttp_download_config(self, download_settings: SubscriptionInboundData | dict) -> dict:
         if isinstance(download_settings, dict):
@@ -321,9 +337,8 @@ class XrayConfiguration(BaseSubscription):
                 "tti": config.tti if config.tti is not None else 50,
                 "uplinkCapacity": config.uplink_capacity if config.uplink_capacity is not None else 5,
                 "downlinkCapacity": config.downlink_capacity if config.downlink_capacity is not None else 20,
-                "congestion": config.congestion,
-                "readBufferSize": config.read_buffer_size if config.read_buffer_size is not None else 2,
-                "writeBufferSize": config.write_buffer_size if config.write_buffer_size is not None else 2,
+                "cwndMultiplier": config.cwnd_multiplier if config.cwnd_multiplier is not None else 1,
+                "maxSendingWindow": config.max_sending_window if config.max_sending_window is not None else 2097152,
             }
         )
 
@@ -433,13 +448,7 @@ class XrayConfiguration(BaseSubscription):
 
     def _build_shadowsocks(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         """Build Shadowsocks outbound"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            getattr(inbound, "password", None),
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         outbound = {
             "protocol": "shadowsocks",
@@ -524,7 +533,7 @@ class XrayConfiguration(BaseSubscription):
             return None
 
         peer = {
-            "endpoint": f"{address}:{self._select_port(inbound.port)}",
+            "endpoint": f"{uri_host(address)}:{self._select_port(inbound.port)}",
             "publicKey": public_key,
             "allowedIPs": inbound.wireguard_allowed_ips or ["0.0.0.0/0", "::/0"],
             "keepAlive": inbound.wireguard_keepalive,
@@ -620,22 +629,18 @@ class XrayConfiguration(BaseSubscription):
             outbound["streamSettings"]["method"] = "masque"
             outbound["streamSettings"]["masqueSettings"] = network_setting
 
-        # Add mux
-        if (
-            not is_masque
-            and inbound.mux_settings
-            and (xray_mux := inbound.mux_settings.get("xray"))
-            and xray_mux.get("enabled")
-        ):
-            outbound["mux"] = self._normalize_and_remove_none_values(xray_mux)
-
+        # Empty XMC paddings disables padding, while an omitted key selects the preset.
+        mask = outbound.get("streamSettings", {}).get("finalmask")
         outbound = self._normalize_and_remove_none_values(outbound)
-        if network == "xdrive":
-            if "mux" not in outbound:
-                outbound["mux"] = {"enabled": True}
-            if network_setting:
-                # The cleanup drops false like 0, but Xray reads XDrive settings as given (s3 "pathStyle" defaults to true).
-                outbound["streamSettings"]["xdriveSettings"] = network_setting
+        if mask:
+            outbound.setdefault("streamSettings", {})["finalmask"] = mask
+        if protocol_type in ("vless", "vmess"):
+            multiplex = _native_multiplex((inbound.mux_settings or {}).get("xray"), network)
+            if multiplex:
+                outbound["settings"]["multiplex"] = multiplex
+        if network == "xdrive" and network_setting:
+            # S3 pathStyle defaults to true, so preserve an explicit false.
+            outbound["streamSettings"]["xdriveSettings"] = network_setting
         return outbound, []
 
     @staticmethod

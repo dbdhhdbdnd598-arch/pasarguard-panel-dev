@@ -1,8 +1,7 @@
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
-from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from sqlalchemy import (
     BigInteger,
@@ -14,6 +13,7 @@ from sqlalchemy import (
     cast,
     delete,
     desc,
+    exists,
     func,
     insert,
     literal,
@@ -25,10 +25,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, load_only, selectinload, with_expression
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.compiles_types import DateDiff, ElapsedSeconds
 from app.db.models import (
     Admin,
@@ -61,6 +63,7 @@ from app.models.stats import (
     validate_user_count_metric_scope,
 )
 from app.models.user import (
+    CleanupTarget,
     ExpiredUsersQuery,
     UserCreate,
     UserListQuery,
@@ -87,8 +90,11 @@ from .general import (
 from .group import get_groups_by_ids
 from .locking import locked_in_id_order
 from .wireguard import (
+    ensure_wireguard_subnet_pools,
+    lock_all_subnets,
+    lock_group_subnets,
     lock_users_subnets,
-    release_allocations_by_user_ids,
+    release_allocations,
     release_users_allocations,
     sync_user_allocations,
     sync_users_allocations,
@@ -378,6 +384,18 @@ async def get_admin_users_for_node_sync(
 ) -> list[User]:
     """Load an admin's users for node dispatch, without response-only fields or history."""
     return await _get_users_for_node_sync(db, User.admin_id == admin_id, statuses=statuses)
+
+
+async def get_users_for_node_sync_by_ids(
+    db: AsyncSession,
+    user_ids: Sequence[int],
+    *,
+    statuses: Sequence[UserStatus] | None = None,
+) -> list[User]:
+    """Load the given users for node dispatch, without response-only fields or history."""
+    if not user_ids:
+        return []
+    return await _get_users_for_node_sync(db, _explicit_ids(User.id, user_ids), statuses=statuses)
 
 
 async def get_role_users_for_node_sync(
@@ -713,6 +731,8 @@ async def get_users(
 
     if query.group_ids:
         filters.append(User.groups.any(Group.id.in_(query.group_ids)))
+    if query.no_admin:
+        filters.append(ownerless_users())
     if query.no_group:
         filters.append(~User.groups.any())
     if query.proxy_id:
@@ -794,12 +814,24 @@ async def get_expired_users(
     return (await db.execute(stmt)).unique().scalars().all()
 
 
+def ownerless_users() -> ColumnElement[bool]:
+    """Users without an admin, e.g. left behind when their admin was deleted.
+
+    SQLite does not enforce foreign keys, so a user can also point at an admin that no longer exists.
+    """
+    # correlate(User): the user list may join the admins itself
+    return or_(User.admin_id.is_(None), ~exists().where(Admin.id == User.admin_id).correlate(User))
+
+
 def _cleanup_target_user_conditions(
     expired_after: datetime | None = None,
     expired_before: datetime | None = None,
     admin_id: int | None = None,
-    target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = "expired",
+    target: CleanupTarget = "expired",
 ):
+    if target == "ownerless":
+        return [ownerless_users()]
+
     if target == "expired":
         # Time-expired users: date range filters on the expiration date.
         conditions = [User.is_expired]
@@ -836,12 +868,95 @@ def _cleanup_target_user_conditions(
     return conditions
 
 
+NODE_SERVED_STATUSES = (UserStatus.active, UserStatus.on_hold)
+
+
+def _chunks[T](items: Sequence[T], size: int = 1000) -> Iterator[Sequence[T]]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+async def delete_matching_users(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[Row]:
+    """Delete the matching users with their dependent rows and WireGuard allocations. Does not commit.
+
+    Everything is based on the locked rows: a user that stops matching in the meantime is kept, and on MySQL a plain
+    read could miss a user created since the transaction began. Returns `id`/`username`/`status`/`proxy_settings`.
+    """
+    await lock_all_subnets(db)
+    rows = (
+        await db.execute(
+            select(User.id, User.username, User.status, User.proxy_settings)
+            .where(*conditions)
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    for chunk in _chunks(rows):
+        user_ids = [row.id for row in chunk]
+        await release_allocations(db, [row.proxy_settings for row in chunk])
+        await _delete_user_dependencies(db, user_ids)
+        await db.execute(delete(User).where(User.id.in_(user_ids)))
+    return list(rows)
+
+
+@dataclass
+class MovedUsers:
+    """Users that got a new owner, for the node dispatch that follows the commit."""
+
+    # By the admin that owned them before
+    ids_by_owner: dict[int | None, list[int]] = field(default_factory=dict)
+    # `id`/`proxy_settings` rows of the users that were disabled and that nodes may still serve
+    disabled: list[Row] = field(default_factory=list)
+    used_traffic: int = 0
+
+    @property
+    def count(self) -> int:
+        return sum(len(user_ids) for user_ids in self.ids_by_owner.values())
+
+
+async def move_users_to_admin(
+    db: AsyncSession, condition: ColumnElement[bool], admin_id: int, *, disable: bool = False
+) -> MovedUsers:
+    """Make an admin the owner of the matching users. Does not commit, and does not touch any admin's usage.
+
+    Lock the admin row first. The users are read with locks too: on MySQL a plain read shows the state from the
+    start of the transaction and could miss a user that was created since.
+    """
+    moved = MovedUsers()
+    columns = [User.id, User.admin_id, User.status, User.used_traffic]
+    if disable:
+        columns.append(User.proxy_settings)
+    rows = (await db.execute(select(*columns).where(condition).order_by(User.id).with_for_update())).all()
+    for row in rows:
+        moved.ids_by_owner.setdefault(row.admin_id, []).append(row.id)
+        moved.used_traffic += row.used_traffic or 0
+    if disable:
+        moved.disabled = [row for row in rows if row.status in NODE_SERVED_STATUSES]
+    for chunk in _chunks([row.id for row in moved.disabled]):
+        await db.execute(
+            update(User)
+            .where(User.id.in_(chunk))
+            .values(status=UserStatus.disabled, last_status_change=datetime.now(UTC))
+        )
+    for chunk in _chunks([row.id for row in rows]):
+        await db.execute(update(User).where(User.id.in_(chunk)).values(admin_id=admin_id))
+    return moved
+
+
+async def remove_users_matching(db: AsyncSession, user_ids: Sequence[int], condition: ColumnElement[bool]) -> set[int]:
+    """Delete those of the users that still match the condition once their rows are locked. Returns their ids."""
+    await begin_immediate_if_sqlite(db)
+    rows = await delete_matching_users(db, _explicit_ids(User.id, user_ids), condition)
+    await db.commit()
+    return {row.id for row in rows}
+
+
 async def remove_expired_users(
     db: AsyncSession,
     expired_after: datetime | None = None,
     expired_before: datetime | None = None,
     admin_id: int | None = None,
-    target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = "expired",
+    target: CleanupTarget = "expired",
     dry_run: bool = False,
 ) -> tuple[list[str], list[Row]]:
     """
@@ -852,41 +967,40 @@ async def remove_expired_users(
     """
     conditions = _cleanup_target_user_conditions(expired_after, expired_before, admin_id, target)
 
-    rows = (await db.execute(select(User.id, User.username, User.status, User.proxy_settings).where(*conditions))).all()
-    if not rows:
-        return [], []
-
-    usernames = [row.username for row in rows]
-
     if dry_run:
-        return usernames, []
+        return list(await db.scalars(select(User.username).where(*conditions))), []
 
-    user_ids = [row.id for row in rows]
-
-    for start in range(0, len(user_ids), 1000):
-        chunk = user_ids[start : start + 1000]
-        await release_allocations_by_user_ids(db, chunk)
-        await _delete_user_dependencies(db, chunk)
-        await db.execute(delete(User).where(User.id.in_(chunk)))
+    await begin_immediate_if_sqlite(db)
+    rows = await delete_matching_users(db, *conditions)
     await db.commit()
+    return [row.username for row in rows], [row for row in rows if row.status in NODE_SERVED_STATUSES]
 
-    return usernames, [row for row in rows if row.status in (UserStatus.active, UserStatus.on_hold)]
+
+# What makes the review job end an active user. The job selects by it, and checks it again when it writes.
+REVIEW_CONDITIONS: dict[UserStatus, ColumnElement[bool]] = {
+    UserStatus.expired: and_(User.status == UserStatus.active, User.is_expired),
+    UserStatus.limited: and_(User.status == UserStatus.active, User.is_limited),
+}
+# The same for on-hold users: ready is connected or timed out, connected and timed out exclude each other.
+ON_HOLD_READY: ColumnElement[bool] = and_(User.status == UserStatus.on_hold, User.become_online)
+ON_HOLD_CONNECTED: ColumnElement[bool] = and_(User.status == UserStatus.on_hold, User.came_online)
+ON_HOLD_TIMED_OUT: ColumnElement[bool] = and_(ON_HOLD_READY, not_(User.came_online))
 
 
 async def get_active_to_expire_users(db: AsyncSession) -> list[User]:
-    stmt = _review_user_select_stmt().where(User.status == UserStatus.active).where(User.is_expired)
+    stmt = _review_user_select_stmt().where(REVIEW_CONDITIONS[UserStatus.expired])
 
     return list((await db.execute(stmt)).unique().scalars().all())
 
 
 async def get_active_to_limited_users(db: AsyncSession) -> list[User]:
-    stmt = _review_user_select_stmt().where(User.status == UserStatus.active).where(User.is_limited)
+    stmt = _review_user_select_stmt().where(REVIEW_CONDITIONS[UserStatus.limited])
 
     return list((await db.execute(stmt)).unique().scalars().all())
 
 
 async def get_on_hold_to_active_users(db: AsyncSession) -> list[User]:
-    stmt = _review_user_select_stmt().where(User.status == UserStatus.on_hold).where(User.become_online)
+    stmt = _review_user_select_stmt().where(ON_HOLD_READY)
 
     return list((await db.execute(stmt)).unique().scalars().all())
 
@@ -1188,9 +1302,10 @@ async def create_user(
 
     db_user.proxy_settings = new_user.proxy_settings.dict()
 
+    group_tags = await lock_group_subnets(db, groups)
     db.add(db_user)
     await db.flush()
-    await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(groups))
+    await sync_user_allocations(db, db_user, accessible_tags=group_tags)
 
     if new_user.next_plan:
         db_user.next_plan = NextPlan(user_id=db_user.id, **new_user.next_plan.model_dump())
@@ -1223,9 +1338,9 @@ async def create_users_bulk(
         db_user.proxy_settings = new_user.proxy_settings.dict()
         db_users.append(db_user)
 
+    group_tags = await lock_group_subnets(db, groups)
     db.add_all(db_users)
     await db.flush()
-    group_tags = await tags_from_groups(groups)
     await sync_users_allocations(db, db_users, tags_by_user={user.id: group_tags for user in db_users})
 
     next_plans: list[NextPlan] = []
@@ -1309,6 +1424,80 @@ async def remove_users(db: AsyncSession, db_users: list[User]):
     await db.commit()
 
 
+async def _load_stored_proxy_settings(db: AsyncSession, users: Sequence[User]) -> None:
+    """Lock the users in id order and replace their loaded proxy settings with the stored ones."""
+    selected = _explicit_ids(User.id, [user.id for user in users])
+    locked = select(User.id, User.proxy_settings).where(selected).order_by(User.id).with_for_update(key_share=True)
+    stored = {row.id: row.proxy_settings for row in await db.execute(locked)}
+    for user in users:
+        if user.id in stored:
+            set_committed_value(user, "proxy_settings", stored[user.id])
+
+
+async def begin_group_edit(db: AsyncSession) -> None:
+    """
+    End the transaction that loaded the users and lock the WireGuard subnet rows in a new one.
+
+    On MySQL and MariaDB a transaction keeps showing the rows as they were at its first plain read. The groups of a
+    user can only be read again after the users are locked, so that read has to be the first one of the transaction.
+    The subnet rows come first because an edit allocates addresses, and every writer locks them before user rows.
+    Pending changes are committed: call this before the users are changed.
+    """
+    await db.commit()
+    await lock_all_subnets(db)
+
+
+async def reload_user_access(db: AsyncSession, db_user: User, modify: UserModify) -> bool:
+    """
+    Lock the user and take the groups and proxy settings that an edit replaces from the stored row.
+
+    Another request can change both after the user was loaded. The edit would then write the old credentials and
+    WireGuard addresses back, or fail because SQLAlchemy deletes group rows that are no longer there. Call this right
+    before `modify_user`, in the same transaction, which `begin_group_edit` has to start if the edit has groups.
+
+    Args:
+        db (AsyncSession): Database session.
+        db_user (User): User that is edited.
+        modify (UserModify): The edit. Proxy settings it does not change are replaced with the stored ones.
+
+    Returns:
+        bool: True if the groups or the proxy settings were changed after the user was loaded.
+    """
+    if modify.group_ids is None and modify.proxy_settings is None:
+        return False
+
+    loaded = db_user.proxy_settings
+    await _load_stored_proxy_settings(db, [db_user])
+    stored = db_user.proxy_settings or {}
+    changed = stored != (loaded or {})
+
+    if modify.proxy_settings is not None and changed:
+        requested = modify.proxy_settings.dict()
+        original = ProxyTable.model_validate(loaded or {}).dict()
+        for protocol, settings in requested.items():
+            current = stored.get(protocol) or {}
+            if protocol == "wireguard":
+                # Keep the key pair together. Peer addresses always belong to the stored allocation.
+                if all(settings[key] == original[protocol][key] for key in ("private_key", "public_key")):
+                    requested[protocol] = dict(current)
+                requested[protocol]["peer_ips"] = current.get("peer_ips") or []
+                continue
+            # A policy change (e.g. max_tcp_conns) must not undo a concurrent secret rotation.
+            for key, value in settings.items():
+                if value == original[protocol][key] and key in current:
+                    settings[key] = current[key]
+        modify.proxy_settings = ProxyTable.model_validate(requested)
+
+    if modify.group_ids is not None:
+        loaded_group_ids = {group.id for group in await db_user.awaitable_attrs.groups}
+        stored_groups = list(await db.scalars(select(Group).join(Group.users).where(User.id == db_user.id)))
+        if {group.id for group in stored_groups} != loaded_group_ids:
+            set_committed_value(db_user, "groups", stored_groups)
+            changed = True
+
+    return changed
+
+
 async def modify_user(
     db: AsyncSession,
     db_user: User,
@@ -1335,7 +1524,17 @@ async def modify_user(
         db_user.proxy_settings = modify.proxy_settings.dict()
     if modify.group_ids is not None:
         db_user.groups = groups or await get_groups_by_ids(db, modify.group_ids, load_users=False, load_inbounds=True)
-        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
+        await sync_user_allocations(db, db_user, accessible_tags=await lock_group_subnets(db, db_user.groups))
+
+    if modify.status is not None or modify.expire is not None or modify.data_limit is not None:
+        # The new status depends on the current one, and the review job can change that after the user was loaded.
+        # SQLAlchemy would also leave the status out of the UPDATE when it equals the loaded value.
+        # Not earlier: the allocation above locks subnet rows, which every writer takes before user rows.
+        await db.refresh(
+            db_user,
+            attribute_names=["status", "_expire", "data_limit", "used_traffic"],
+            with_for_update={"key_share": True},
+        )
 
     if modify.status is not None:
         if modify.status == UserStatus.active and db_user.status == UserStatus.disabled:
@@ -1421,6 +1620,12 @@ async def modify_user(
     return db_user
 
 
+async def lock_users(db: AsyncSession, user_ids: Sequence[int]) -> None:
+    """Lock the users in id order until the transaction ends (PostgreSQL/MySQL)."""
+    selected = _explicit_ids(User.id, user_ids)
+    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update(key_share=True))
+
+
 async def _reset_users_traffic_and_log(
     db: AsyncSession, user_ids: Sequence[int], *, clean_chart_data: bool = False
 ) -> None:
@@ -1434,7 +1639,7 @@ async def _reset_users_traffic_and_log(
     if not user_ids:
         return
     selected = _explicit_ids(User.id, user_ids)
-    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update(key_share=True))
+    await lock_users(db, user_ids)
 
     reset_at = bindparam("reset_at", datetime.now(UTC), type_=UserUsageResetLogs.reset_at.type)
     await db.execute(
@@ -1520,9 +1725,6 @@ async def bulk_reset_user_data_usage(
 
 def build_revoked_proxy_settings(db_user: User) -> dict:
     proxy_settings = ProxyTable()
-    proxy_settings.shadowsocks.method = db_user.proxy_settings.get("shadowsocks", {}).get(
-        "method", "chacha20-ietf-poly1305"
-    )
     proxy_settings.wireguard.peer_ips = db_user.proxy_settings.get("wireguard", {}).get("peer_ips", []) or []
     # Revoke rotates only the MTProto secret (left None here, assigned on the write path); keep the policy fields.
     mtproto = db_user.proxy_settings.get("mtproto")
@@ -1539,33 +1741,85 @@ def build_revoked_proxy_settings(db_user: User) -> dict:
     return proxy_settings.dict()
 
 
-async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_data: bool = False) -> User:
+async def _next_plan_is_due(db: AsyncSession, db_user: User, condition: ColumnElement[bool]) -> bool:
+    """Lock the user and check that it still matches the condition and still has the next plan it was loaded with."""
+    # The plan is computed from these, or SQLAlchemy leaves them out of the UPDATE when they equal the loaded value
+    columns = (
+        User.data_limit,
+        User.used_traffic,
+        User.data_limit_reset_strategy,
+        User.proxy_settings,
+        User._expire,
+        User.online_at,
+        User.on_hold_expire_duration,
+        User.on_hold_timeout,
+    )
+    locked = select(*columns).where(User.id == db_user.id, condition).with_for_update(key_share=True)
+    row = (await db.execute(locked)).one_or_none()
+    if row is None:
+        return False
+    # A locking read: on MySQL a plain one shows the state from the start of the transaction
+    next_plan = select(NextPlan.id).where(NextPlan.user_id == db_user.id).with_for_update()
+    if (await db.scalars(next_plan)).all() != [db_user.next_plan.id]:
+        return False
+    for column, value in zip(columns, row):
+        set_committed_value(db_user, column.key, value)
+    if db_user.next_plan.user_template_id is not None:
+        # The template replaces the groups. An edit may have changed the stored ones, so delete those rows here.
+        # Reading the groups instead would also lock them on MariaDB, and a group edit locks them before the subnets.
+        await db.execute(delete(users_groups_association).where(users_groups_association.c.user_id == db_user.id))
+        set_committed_value(db_user, "groups", [])
+    return True
+
+
+async def reset_user_by_next(
+    db: AsyncSession,
+    db_user: User,
+    *,
+    clean_chart_data: bool = False,
+    condition: ColumnElement[bool] | None = None,
+) -> User | None:
     """
     Resets the data usage of a user based on next user.
 
     Args:
         db (AsyncSession): Database session.
         dbuser (User): The user object whose data usage is to be reset.
+        condition: If provided, only apply the plan if the user still matches it when the row is written.
 
     Returns:
-        User: The updated user object.
+        User: The updated user object, or None if the user no longer matches the condition or its next plan
+            was changed. Nothing is committed then, and the caller has to roll back.
     """
+    if condition is not None and db_user.next_plan is None:
+        return None
+    has_template = db_user.next_plan.user_template_id is not None
+    if has_template:
+        await db_user.next_plan.awaitable_attrs.user_template
+        await db_user.next_plan.user_template.awaitable_attrs.groups
+    if condition is not None:
+        if has_template:
+            # The allocation below needs the subnet rows, and every writer locks them before user rows
+            await ensure_wireguard_subnet_pools(db)
+        if not await _next_plan_is_due(db, db_user, condition):
+            return None
+    if has_template:
+        db_user.groups = db_user.next_plan.user_template.groups
+        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
+
     now = datetime.now(UTC)
     db_user.status = UserStatus.active
     db_user.on_hold_expire_duration = None
     db_user.on_hold_timeout = None
     db_user.edit_at = now
-    remaining_traffic = (db_user.data_limit or 0) - db_user.used_traffic
+    # Traffic used past the limit leaves nothing to carry over: a negative rest would turn the plan unlimited.
+    remaining_traffic = max((db_user.data_limit or 0) - db_user.used_traffic, 0)
     if db_user.next_plan.user_template_id is None:
         db_user.data_limit = db_user.next_plan.data_limit + (
             0 if not db_user.next_plan.add_remaining_traffic else remaining_traffic
         )
         db_user.expire = now + timedelta(seconds=db_user.next_plan.expire) if db_user.next_plan.expire else None
     else:
-        await db_user.next_plan.awaitable_attrs.user_template
-        await db_user.next_plan.user_template.awaitable_attrs.groups
-        db_user.groups = db_user.next_plan.user_template.groups
-        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
         db_user.data_limit = db_user.next_plan.user_template.data_limit + (
             0 if not db_user.next_plan.add_remaining_traffic else remaining_traffic
         )
@@ -1587,20 +1841,25 @@ async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_dat
                 else None
             )
 
-        if db_user.next_plan.user_template.extra_settings:
-            proxy_settings = deepcopy(db_user.proxy_settings)
-            proxy_settings["shadowsocks"]["method"] = (
-                db_user.next_plan.user_template.extra_settings["method"]
-                if db_user.next_plan.user_template.extra_settings["method"]
-                else "chacha20-ietf-poly1305"
-            )
-            db_user.proxy_settings = proxy_settings
         db_user.data_limit_reset_strategy = db_user.next_plan.user_template.data_limit_reset_strategy
 
     await _reset_users_traffic_and_log(db, [db_user.id], clean_chart_data=clean_chart_data)
     await db.commit()
     await refresh_and_load_user(db, db_user)
     return db_user
+
+
+def _revoked_proxy_settings(db_user: User, prepared: dict | None) -> dict:
+    """The new credentials of a user, with the WireGuard addresses and the MTProto limits that are stored now: an edit
+    may have changed the ones the credentials were prepared with."""
+    stored = build_revoked_proxy_settings(db_user)
+    if prepared is None:
+        return stored
+    return {
+        **prepared,
+        "wireguard": {**prepared["wireguard"], "peer_ips": stored["wireguard"]["peer_ips"]},
+        "mtproto": {**stored["mtproto"], "secret": prepared["mtproto"]["secret"]},
+    }
 
 
 async def revoke_user_sub(db: AsyncSession, db_user: User, *, proxy_settings: dict | None = None) -> User:
@@ -1614,8 +1873,9 @@ async def revoke_user_sub(db: AsyncSession, db_user: User, *, proxy_settings: di
     Returns:
         User: The updated user object.
     """
+    await _load_stored_proxy_settings(db, [db_user])
     db_user.sub_revoked_at = datetime.now(UTC)
-    db_user.proxy_settings = proxy_settings if proxy_settings is not None else build_revoked_proxy_settings(db_user)
+    db_user.proxy_settings = _revoked_proxy_settings(db_user, proxy_settings)
     await db.commit()
     await refresh_and_load_user(db, db_user)
     return db_user
@@ -1634,19 +1894,23 @@ async def bulk_revoke_user_sub(
     Returns:
         list[User]: The refreshed users.
     """
+    await _load_stored_proxy_settings(db, users)
     revoked_at = datetime.now(UTC)
     for user in users:
         user.sub_revoked_at = revoked_at
-        user.proxy_settings = (
-            proxy_settings_by_user_id.get(user.id)
-            if proxy_settings_by_user_id is not None and user.id in proxy_settings_by_user_id
-            else build_revoked_proxy_settings(user)
-        )
+        user.proxy_settings = _revoked_proxy_settings(user, (proxy_settings_by_user_id or {}).get(user.id))
 
     await db.commit()
-    for user in users:
-        await refresh_and_load_user(db, user, load_admin_role=True)
-    return users
+    # One reload for all users (with the node-sync relations), without materializing their reset history
+    return await get_users_by_ids(
+        db,
+        [user.id for user in users],
+        load_admin_role=True,
+        load_group_inbounds=True,
+        load_usage_logs=False,
+        load_lifetime_used_traffic=True,
+        populate_existing=True,
+    )
 
 
 @asynccontextmanager
@@ -1859,7 +2123,15 @@ async def autodelete_expired_users(
         locked_query = (
             select(User)
             .where(User.id.in_(candidate_ids), *eligibility_conditions)
-            .options(joinedload(User.admin))
+            # Load what the notifications read in a few batched statements, not per user. Separate statements keep
+            # the locking read at one row per user (no collection joins)
+            .options(
+                joinedload(User.admin),
+                selectinload(User.next_plan),
+                # only the total is read, so the reset history itself is not loaded
+                with_expression(User._reseted_usage_query, _user_reset_traffic_subquery()),
+                selectinload(User.groups),
+            )
             .order_by(User.id)
             .with_for_update(of=User, skip_locked=True)
         )
@@ -1875,7 +2147,6 @@ async def autodelete_expired_users(
             continue
 
         for user in expired_users:
-            await load_user_attrs(user)
             result.append(UserNotificationResponse.model_validate(user))
 
         await remove_users(db, expired_users)
@@ -2177,7 +2448,9 @@ def _build_user_count_buckets_from_distinct_pairs(query_parts: dict, metric: Use
     )
 
 
-async def update_users_status(db: AsyncSession, users: list[User], status: UserStatus) -> list[User]:
+async def update_users_status(
+    db: AsyncSession, users: list[User], status: UserStatus, *, condition: ColumnElement[bool] | None = None
+) -> list[User]:
     """
     Updates a users status and records the time of change.
 
@@ -2185,30 +2458,47 @@ async def update_users_status(db: AsyncSession, users: list[User], status: UserS
         db (AsyncSession): Database session.
         users list[User]: The users list to update.
         status (UserStatus): The new status.
+        condition: If provided, only update the users that still match it when the row is written.
 
     Returns:
-        list[User]: The updated user objects.
+        list[User]: The user objects whose row this call updated.
     """
     if not users:
         return []
 
     user_ids = [user.id for user in users]
+    selected = [User.id.in_(user_ids)]
+    if condition is not None:
+        selected.append(condition)
     changed_at = datetime.now(UTC)
     reseted_usage = _snapshot_reseted_usage(users)
+    returning = db.bind.dialect.update_returning
+    if condition is not None and not returning:
+        # MySQL/MariaDB cannot return the updated rows: lock the matching ones first, then update exactly those
+        locked = select(User.id).where(*selected).order_by(User.id).with_for_update()
+        user_ids = (await db.execute(locked)).scalars().all()
+        selected = [User.id.in_(user_ids)]
     stmt = (
         update(User)
-        .where(locked_in_id_order(db, User, User.id.in_(user_ids)))
+        .where(locked_in_id_order(db, User, *selected))
         .values(status=status, last_status_change=changed_at)
         .execution_options(synchronize_session=False)
     )
-    await db.execute(stmt)
+    if returning:
+        user_ids = (await db.execute(stmt.returning(User.id))).scalars().all()
+    elif user_ids:
+        await db.execute(stmt)
     await db.commit()
 
+    updated_ids = set(user_ids)
+    users = [user for user in users if user.id in updated_ids]
     # These users were eager-loaded by the scheduled status queries. Keep their
     # relationships intact instead of refreshing every user after the bulk update.
+    # The values are already saved: a plain assignment would write them again on the next commit
+    # of this session, over an edit that was committed in between.
     for user in users:
-        user.status = status
-        user.last_status_change = changed_at
+        set_committed_value(user, "status", status)
+        set_committed_value(user, "last_status_change", changed_at)
     _restore_reseted_usage(users, reseted_usage)
     return users
 
@@ -2282,35 +2572,45 @@ async def bulk_set_owner(db: AsyncSession, users: list[User], admin: Admin) -> l
     return users
 
 
-async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
+async def start_users_expire(
+    db: AsyncSession, users: list[User], *, condition: ColumnElement[bool] | None = None
+) -> list[User]:
     """
     Starts the expiration timer for a user.
 
     Args:
         db (AsyncSession): Database session.
         users list[User]: The users list whose expiration timer is to be started.
+        condition: If provided, only start the users that still match it when the row is written.
 
     Returns:
-        list[User]: The updated users list.
+        list[User]: The user objects whose row this call updated.
     """
     if not users:
         return []
 
     now = datetime.now(UTC)
     params = []
+    # An edit may have changed the user since it was loaded: lock the rows and take the duration from there
+    selected = [_explicit_ids(User.id, [user.id for user in users])]
+    if condition is not None:
+        selected.append(condition)
+    locked = (
+        select(User.id, User.on_hold_expire_duration).where(*selected).order_by(User.id).with_for_update(key_share=True)
+    )
+    durations = {row.id: row.on_hold_expire_duration for row in await db.execute(locked)}
+    users = [user for user in users if user.id in durations]
     # Core UPDATE expires mapped state, including query_expression. Keep the
     # already-loaded lifetime aggregate so later pydantic validation stays async-safe.
     reseted_usage = _snapshot_reseted_usage(users)
-    for user in users:
-        duration = _safe_on_hold_expire_duration(user.on_hold_expire_duration)
+    for user_id, stored_duration in durations.items():
+        duration = _safe_on_hold_expire_duration(stored_duration)
         expire_time = now + timedelta(seconds=duration) if duration is not None else None
-        user.expire = expire_time
-        user.on_hold_expire_duration = None
-        user.on_hold_timeout = None
-        user.status = UserStatus.active
-        params.append({"u_id": user.id, "u_expire": expire_time})
-    # One UPDATE per row: in id order they take their locks in the same order as the other user writers
-    params.sort(key=lambda param: param["u_id"])
+        params.append({"u_id": user_id, "u_expire": expire_time})
+
+    if not params:
+        await db.commit()
+        return []
 
     await db.execute(
         update(User.__table__)
@@ -2325,6 +2625,13 @@ async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
         params,
     )
     await db.commit()
+    # Already saved: a plain assignment would write the values again on the next commit of this session
+    expires = {param["u_id"]: param["u_expire"] for param in params}
+    for user in users:
+        set_committed_value(user, "_expire", expires[user.id])
+        set_committed_value(user, "on_hold_expire_duration", None)
+        set_committed_value(user, "on_hold_timeout", None)
+        set_committed_value(user, "status", UserStatus.active)
     _restore_reseted_usage(users, reseted_usage)
     return users
 

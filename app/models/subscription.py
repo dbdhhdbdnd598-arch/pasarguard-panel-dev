@@ -8,7 +8,7 @@ from __future__ import annotations
 import unicodedata
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, Field, computed_field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.models.host import FinalMask
 from app.models.stats import Period
@@ -31,6 +31,7 @@ class TLSConfig(BaseModel):
     sing_box_ech_config: str | None = Field(None)
     sing_box_ech_query_server_name: str | None = Field(None)
     pinned_peer_cert_sha256: str | None = Field(default=None)
+    pinned_public_key_sha256: list[str] = Field(default_factory=list)
     verify_peer_cert_by_name: list[str] | None = Field(default_factory=list)
     cipher_suites: str | None = Field(None)
 
@@ -171,6 +172,8 @@ class XDriveTransportConfig(BaseTransportConfig):
     subscription code reads them for every transport.
     """
 
+    endpoint: str | None = None
+    db: dict[str, Any] | None = None
     remote_folder: str | None = Field(None, serialization_alias="remoteFolder")
     service: str | None = Field(None)
     secrets: list[str] | None = Field(None)
@@ -194,9 +197,14 @@ class KCPTransportConfig(BaseTransportConfig):
     tti: int | None = Field(None)
     uplink_capacity: int | None = Field(None)
     downlink_capacity: int | None = Field(None)
-    congestion: bool = Field(False)
-    read_buffer_size: int | None = Field(None)
-    write_buffer_size: int | None = Field(None)
+    cwnd_multiplier: int | None = Field(None, ge=1, le=4294967295)
+    max_sending_window: int | None = Field(None, ge=1, le=4294967295)
+
+    @model_validator(mode="after")
+    def validate_effective_window(self):
+        if (self.max_sending_window if self.max_sending_window is not None else 2097152) < (self.mtu or 1350):
+            raise ValueError("maxSendingWindow must be at least the effective MTU")
+        return self
 
 
 class QUICTransportConfig(BaseTransportConfig):

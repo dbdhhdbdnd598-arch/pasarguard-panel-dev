@@ -1,6 +1,6 @@
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/lib/default-xray-core-config'
-import { buildXrayConfig, importXrayConfig, normalizeProfile } from '@pasarguard/xray-config-kit'
-import type { Issue, JsonValue, Profile } from '@pasarguard/xray-config-kit'
+import { upgradeXrayConfig, buildXrayConfig, importXrayConfig, normalizeProfile } from '@pasarguard/xray-config-kit'
+import type { Issue, JsonObject, JsonValue, Profile } from '@pasarguard/xray-config-kit'
 import type { CoreKitValidationIssue } from '@pasarguard/core-kit'
 import { validateCoreConfig } from '@pasarguard/core-kit'
 import { filterCoreKitIssuesHidingInboundClients } from './inbound-clients-issue-filter'
@@ -13,7 +13,17 @@ function isEmptyCompiledConfig(config: unknown): boolean {
 }
 
 function prepareProfileForKit(profile: Profile): Profile {
-  return stripHysteriaInboundAuth(stripRealityInboundXverForKit(sanitizeProfileInbounds(normalizeProfile(JSON.parse(JSON.stringify(profile)) as Profile))))
+  const prepared = stripHysteriaInboundAuth(stripRealityInboundXverForKit(sanitizeProfileInbounds(normalizeProfile(JSON.parse(JSON.stringify(profile)) as Profile))))
+  const raw = prepared.raw?.source ? { ...prepared.raw, source: normalizeDirectProtocolForKit(prepared.raw.source) } : prepared.raw
+  const inbounds = prepared.inbounds.map(inbound => {
+    if (!('streamAdvanced' in inbound) || !inbound.streamAdvanced) return inbound
+    const streamAdvanced = { ...inbound.streamAdvanced }
+    if (streamAdvanced.finalmask) streamAdvanced.finalmask = omitFinalmaskEmptyStrings(streamAdvanced.finalmask) as typeof streamAdvanced.finalmask
+    // The kit validates and compiles this typed copy of FinalMask's QUIC settings.
+    if (streamAdvanced.quicParams) streamAdvanced.quicParams = omitFinalmaskEmptyStrings(streamAdvanced.quicParams) as typeof streamAdvanced.quicParams
+    return { ...inbound, streamAdvanced }
+  })
+  return { ...prepared, inbounds, raw }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -30,6 +40,28 @@ function isJsonValue(value: unknown): value is JsonValue {
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? value : null
+}
+
+// The kit models Direct as "freedom". Keep the original source spelling for dashboard saves.
+function normalizeDirectProtocolForKit(config: JsonObject): JsonObject {
+  if (!Array.isArray(config.outbounds) || !config.outbounds.some(outbound => isRecord(outbound) && outbound.protocol === 'direct')) return config
+  const outbounds = config.outbounds.map(outbound =>
+    isRecord(outbound) && outbound.protocol === 'direct' ? { ...outbound, protocol: 'freedom' } : outbound,
+  )
+  return { ...config, outbounds }
+}
+
+function restoreDirectProtocol(profile: Profile, config: Record<string, unknown>): Record<string, unknown> {
+  const source = profile.raw?.source?.outbounds
+  if (!Array.isArray(source) || !Array.isArray(config.outbounds)) return config
+  const tags = new Set(source.filter(outbound => isRecord(outbound) && outbound.protocol === 'direct').map(outbound => asRecord(outbound)?.tag))
+  if (tags.size === 0) return config
+  return {
+    ...config,
+    outbounds: config.outbounds.map(outbound =>
+      isRecord(outbound) && outbound.protocol === 'freedom' && tags.has(outbound.tag) ? { ...outbound, protocol: 'direct' } : outbound,
+    ),
+  }
 }
 
 function realityXverValue(value: unknown): number | undefined {
@@ -324,7 +356,17 @@ function addFinalmaskFragmentCompatibility(finalmask: Record<string, unknown>): 
   return changed ? { ...finalmask, tcp } : finalmask
 }
 
-function applyFinalmaskFragmentCompatibilityToCompiledConfig(config: Record<string, unknown>): Record<string, unknown> {
+function omitFinalmaskEmptyStrings(value: unknown): unknown {
+  if (Array.isArray(value)) return value.filter(item => item !== '').map(omitFinalmaskEmptyStrings)
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== '')
+      .map(([key, item]) => [key, omitFinalmaskEmptyStrings(item)]),
+  )
+}
+
+function applyFinalmaskPersistenceRules(config: Record<string, unknown>): Record<string, unknown> {
   let changed = false
   const result = { ...config }
 
@@ -338,7 +380,9 @@ function applyFinalmaskFragmentCompatibilityToCompiledConfig(config: Record<stri
       const finalmask = asRecord(streamSettings?.finalmask)
       if (!streamSettings || !finalmask) return entry
 
-      const compatibleFinalmask = addFinalmaskFragmentCompatibility(finalmask)
+      // Imported source JSON and raw patches can supply FinalMask values after compilation.
+      const cleanFinalmask = section === 'inbounds' ? (omitFinalmaskEmptyStrings(finalmask) as Record<string, unknown>) : finalmask
+      const compatibleFinalmask = addFinalmaskFragmentCompatibility(cleanFinalmask)
       if (compatibleFinalmask === finalmask) return entry
       changed = true
       return {
@@ -543,8 +587,14 @@ export function getXrayStrictCompileBlockers(profile: Profile): Issue[] {
 export type XrayPersistValidationResult = { ok: true; config: Record<string, unknown> } | { ok: false; strictBlockers: Issue[]; coreKitIssues: CoreKitValidationIssue[] }
 
 export function importRawToProfile(raw: unknown): { profile: Profile; issues: Issue[] } {
-  const imported = importXrayConfig(raw)
-  const normalized = sanitizeProfileInbounds(normalizeProfile(imported.profile))
+  const upgrade = isRecord(raw) ? upgradeXrayConfig(raw as Record<string, JsonValue>) : undefined
+  if (upgrade) raw = upgrade.config
+  const kitInput = upgrade ? normalizeDirectProtocolForKit(upgrade.config) : raw
+  const imported = importXrayConfig(kitInput)
+  const importedProfile = upgrade && kitInput !== raw && imported.profile.raw?.source
+    ? { ...imported.profile, raw: { ...imported.profile.raw, source: upgrade.config } }
+    : imported.profile
+  const normalized = sanitizeProfileInbounds(normalizeProfile(importedProfile))
   const withVlessEncryption = patchVlessInboundEncryptionFromRaw(normalized, raw)
   const withRealityXver = patchRealityInboundXverFromRaw(withVlessEncryption, raw)
   const withInboundSockopt = preserveInboundSockoptFromRaw(withRealityXver, raw)
@@ -556,7 +606,7 @@ export function importRawToProfile(raw: unknown): { profile: Profile; issues: Is
     ),
   )
 
-  return { profile, issues: [...imported.issues] }
+  return { profile, issues: [...(upgrade?.issues ?? []), ...imported.issues] }
 }
 
 export function profileToPersistedConfig(profile: Profile): Record<string, unknown> {
@@ -569,9 +619,9 @@ export function profileToPersistedConfig(profile: Profile): Record<string, unkno
     ),
   )
 
-  const withTopLevel = applyFinalmaskFragmentCompatibilityToCompiledConfig(applyUnmodeledTopLevelSectionsToCompiledConfig(prepared, result))
+  const withTopLevel = applyFinalmaskPersistenceRules(applyUnmodeledTopLevelSectionsToCompiledConfig(prepared, result))
   const withWireguardSettings = keepWireguardInboundStreamOptions(applyWireguardOutboundSettingsFromProfile(prepared, withTopLevel))
-  return flattenLegacyProxyOutbounds(withWireguardSettings)
+  return restoreDirectProtocol(profile, flattenLegacyProxyOutbounds(withWireguardSettings))
 }
 
 function validateXrayCoreConfig(config: Record<string, unknown>) {

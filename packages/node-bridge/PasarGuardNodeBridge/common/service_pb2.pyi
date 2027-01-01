@@ -13,6 +13,7 @@ class BackendType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WIREGUARD: _ClassVar[BackendType]
     MTPROTO: _ClassVar[BackendType]
     OPEN_VPN: _ClassVar[BackendType]
+    VPN: _ClassVar[BackendType]
 
 class StatType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -26,6 +27,7 @@ XRAY: BackendType
 WIREGUARD: BackendType
 MTPROTO: BackendType
 OPEN_VPN: BackendType
+VPN: BackendType
 Outbounds: StatType
 Outbound: StatType
 Inbounds: StatType
@@ -38,14 +40,16 @@ class Empty(_message.Message):
     def __init__(self) -> None: ...
 
 class BaseInfoResponse(_message.Message):
-    __slots__ = ("started", "core_version", "node_version")
+    __slots__ = ("started", "core_version", "node_version", "features")
     STARTED_FIELD_NUMBER: _ClassVar[int]
     CORE_VERSION_FIELD_NUMBER: _ClassVar[int]
     NODE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    FEATURES_FIELD_NUMBER: _ClassVar[int]
     started: bool
     core_version: str
     node_version: str
-    def __init__(self, started: bool = ..., core_version: _Optional[str] = ..., node_version: _Optional[str] = ...) -> None: ...
+    features: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, started: bool = ..., core_version: _Optional[str] = ..., node_version: _Optional[str] = ..., features: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Backend(_message.Message):
     __slots__ = ("type", "config", "users", "keep_alive", "exclude_inbounds")
@@ -148,6 +152,52 @@ class LatencyResponse(_message.Message):
     latencies: _containers.RepeatedCompositeFieldContainer[Latency]
     def __init__(self, latencies: _Optional[_Iterable[_Union[Latency, _Mapping]]] = ...) -> None: ...
 
+class OutboundTestRequest(_message.Message):
+    __slots__ = ("outbounds", "tags", "mode", "url", "dns", "timeout")
+    OUTBOUNDS_FIELD_NUMBER: _ClassVar[int]
+    TAGS_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    URL_FIELD_NUMBER: _ClassVar[int]
+    DNS_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    outbounds: str
+    tags: _containers.RepeatedScalarFieldContainer[str]
+    mode: str
+    url: str
+    dns: str
+    timeout: int
+    def __init__(self, outbounds: _Optional[str] = ..., tags: _Optional[_Iterable[str]] = ..., mode: _Optional[str] = ..., url: _Optional[str] = ..., dns: _Optional[str] = ..., timeout: _Optional[int] = ...) -> None: ...
+
+class OutboundTestResult(_message.Message):
+    __slots__ = ("tag", "success", "error", "mode", "delay", "tls_delay", "first_byte_delay", "http_status", "exit_ip", "exit_country")
+    TAG_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    DELAY_FIELD_NUMBER: _ClassVar[int]
+    TLS_DELAY_FIELD_NUMBER: _ClassVar[int]
+    FIRST_BYTE_DELAY_FIELD_NUMBER: _ClassVar[int]
+    HTTP_STATUS_FIELD_NUMBER: _ClassVar[int]
+    EXIT_IP_FIELD_NUMBER: _ClassVar[int]
+    EXIT_COUNTRY_FIELD_NUMBER: _ClassVar[int]
+    tag: str
+    success: bool
+    error: str
+    mode: str
+    delay: int
+    tls_delay: int
+    first_byte_delay: int
+    http_status: int
+    exit_ip: str
+    exit_country: str
+    def __init__(self, tag: _Optional[str] = ..., success: bool = ..., error: _Optional[str] = ..., mode: _Optional[str] = ..., delay: _Optional[int] = ..., tls_delay: _Optional[int] = ..., first_byte_delay: _Optional[int] = ..., http_status: _Optional[int] = ..., exit_ip: _Optional[str] = ..., exit_country: _Optional[str] = ...) -> None: ...
+
+class OutboundTestResponse(_message.Message):
+    __slots__ = ("results",)
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    results: _containers.RepeatedCompositeFieldContainer[OutboundTestResult]
+    def __init__(self, results: _Optional[_Iterable[_Union[OutboundTestResult, _Mapping]]] = ...) -> None: ...
+
 class BackendStatsResponse(_message.Message):
     __slots__ = ("num_goroutine", "num_gc", "alloc", "total_alloc", "sys", "mallocs", "frees", "live_objects", "pause_total_ns", "uptime")
     NUM_GOROUTINE_FIELD_NUMBER: _ClassVar[int]
@@ -211,12 +261,10 @@ class Trojan(_message.Message):
     def __init__(self, password: _Optional[str] = ...) -> None: ...
 
 class Shadowsocks(_message.Message):
-    __slots__ = ("password", "method")
+    __slots__ = ("password",)
     PASSWORD_FIELD_NUMBER: _ClassVar[int]
-    METHOD_FIELD_NUMBER: _ClassVar[int]
     password: str
-    method: str
-    def __init__(self, password: _Optional[str] = ..., method: _Optional[str] = ...) -> None: ...
+    def __init__(self, password: _Optional[str] = ...) -> None: ...
 
 class Wireguard(_message.Message):
     __slots__ = ("public_key", "peer_ips", "pre_shared_key")
@@ -251,6 +299,46 @@ class Mtproto(_message.Message):
     max_unique_ips: int
     def __init__(self, secret: _Optional[str] = ..., user_ad_tag: _Optional[str] = ..., max_tcp_conns: _Optional[int] = ..., max_unique_ips: _Optional[int] = ...) -> None: ...
 
+class AnyTLS(_message.Message):
+    __slots__ = ("password",)
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    password: str
+    def __init__(self, password: _Optional[str] = ...) -> None: ...
+
+class ShadowTLS(_message.Message):
+    __slots__ = ("password",)
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    password: str
+    def __init__(self, password: _Optional[str] = ...) -> None: ...
+
+class Snell(_message.Message):
+    __slots__ = ("user_key",)
+    USER_KEY_FIELD_NUMBER: _ClassVar[int]
+    user_key: str
+    def __init__(self, user_key: _Optional[str] = ...) -> None: ...
+
+class Naive(_message.Message):
+    __slots__ = ("username", "password")
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    username: str
+    password: str
+    def __init__(self, username: _Optional[str] = ..., password: _Optional[str] = ...) -> None: ...
+
+class OpenVPN(_message.Message):
+    __slots__ = ("username", "password")
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    username: str
+    password: str
+    def __init__(self, username: _Optional[str] = ..., password: _Optional[str] = ...) -> None: ...
+
+class Hysteria2(_message.Message):
+    __slots__ = ("password",)
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    password: str
+    def __init__(self, password: _Optional[str] = ...) -> None: ...
+
 class OpenVpnUser(_message.Message):
     __slots__ = ("username", "password", "max_concurrent_connections")
     USERNAME_FIELD_NUMBER: _ClassVar[int]
@@ -261,8 +349,14 @@ class OpenVpnUser(_message.Message):
     max_concurrent_connections: int
     def __init__(self, username: _Optional[str] = ..., password: _Optional[str] = ..., max_concurrent_connections: _Optional[int] = ...) -> None: ...
 
+class Vpn(_message.Message):
+    __slots__ = ("password",)
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    password: str
+    def __init__(self, password: _Optional[str] = ...) -> None: ...
+
 class Proxy(_message.Message):
-    __slots__ = ("vmess", "vless", "trojan", "shadowsocks", "wireguard", "hysteria", "masque", "mtproto", "open_vpn")
+    __slots__ = ("vmess", "vless", "trojan", "shadowsocks", "wireguard", "hysteria", "masque", "mtproto", "open_vpn", "anytls", "shadowtls", "snell", "naive", "openvpn", "hysteria2", "vpn")
     VMESS_FIELD_NUMBER: _ClassVar[int]
     VLESS_FIELD_NUMBER: _ClassVar[int]
     TROJAN_FIELD_NUMBER: _ClassVar[int]
@@ -272,6 +366,13 @@ class Proxy(_message.Message):
     MASQUE_FIELD_NUMBER: _ClassVar[int]
     MTPROTO_FIELD_NUMBER: _ClassVar[int]
     OPEN_VPN_FIELD_NUMBER: _ClassVar[int]
+    ANYTLS_FIELD_NUMBER: _ClassVar[int]
+    SHADOWTLS_FIELD_NUMBER: _ClassVar[int]
+    SNELL_FIELD_NUMBER: _ClassVar[int]
+    NAIVE_FIELD_NUMBER: _ClassVar[int]
+    OPENVPN_FIELD_NUMBER: _ClassVar[int]
+    HYSTERIA2_FIELD_NUMBER: _ClassVar[int]
+    VPN_FIELD_NUMBER: _ClassVar[int]
     vmess: Vmess
     vless: Vless
     trojan: Trojan
@@ -281,17 +382,54 @@ class Proxy(_message.Message):
     masque: Masque
     mtproto: Mtproto
     open_vpn: OpenVpnUser
-    def __init__(self, vmess: _Optional[_Union[Vmess, _Mapping]] = ..., vless: _Optional[_Union[Vless, _Mapping]] = ..., trojan: _Optional[_Union[Trojan, _Mapping]] = ..., shadowsocks: _Optional[_Union[Shadowsocks, _Mapping]] = ..., wireguard: _Optional[_Union[Wireguard, _Mapping]] = ..., hysteria: _Optional[_Union[Hysteria, _Mapping]] = ..., masque: _Optional[_Union[Masque, _Mapping]] = ..., mtproto: _Optional[_Union[Mtproto, _Mapping]] = ..., open_vpn: _Optional[_Union[OpenVpnUser, _Mapping]] = ...) -> None: ...
+    anytls: AnyTLS
+    shadowtls: ShadowTLS
+    snell: Snell
+    naive: Naive
+    openvpn: OpenVPN
+    hysteria2: Hysteria2
+    vpn: Vpn
+    def __init__(self, vmess: _Optional[_Union[Vmess, _Mapping]] = ..., vless: _Optional[_Union[Vless, _Mapping]] = ..., trojan: _Optional[_Union[Trojan, _Mapping]] = ..., shadowsocks: _Optional[_Union[Shadowsocks, _Mapping]] = ..., wireguard: _Optional[_Union[Wireguard, _Mapping]] = ..., hysteria: _Optional[_Union[Hysteria, _Mapping]] = ..., masque: _Optional[_Union[Masque, _Mapping]] = ..., mtproto: _Optional[_Union[Mtproto, _Mapping]] = ..., open_vpn: _Optional[_Union[OpenVpnUser, _Mapping]] = ..., anytls: _Optional[_Union[AnyTLS, _Mapping]] = ..., shadowtls: _Optional[_Union[ShadowTLS, _Mapping]] = ..., snell: _Optional[_Union[Snell, _Mapping]] = ..., naive: _Optional[_Union[Naive, _Mapping]] = ..., openvpn: _Optional[_Union[OpenVPN, _Mapping]] = ..., hysteria2: _Optional[_Union[Hysteria2, _Mapping]] = ..., vpn: _Optional[_Union[Vpn, _Mapping]] = ...) -> None: ...
 
 class User(_message.Message):
-    __slots__ = ("email", "proxies", "inbounds")
+    __slots__ = ("email", "proxies", "inbounds", "limits")
     EMAIL_FIELD_NUMBER: _ClassVar[int]
     PROXIES_FIELD_NUMBER: _ClassVar[int]
     INBOUNDS_FIELD_NUMBER: _ClassVar[int]
+    LIMITS_FIELD_NUMBER: _ClassVar[int]
     email: str
     proxies: Proxy
     inbounds: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, email: _Optional[str] = ..., proxies: _Optional[_Union[Proxy, _Mapping]] = ..., inbounds: _Optional[_Iterable[str]] = ...) -> None: ...
+    limits: UserLimits
+    def __init__(self, email: _Optional[str] = ..., proxies: _Optional[_Union[Proxy, _Mapping]] = ..., inbounds: _Optional[_Iterable[str]] = ..., limits: _Optional[_Union[UserLimits, _Mapping]] = ...) -> None: ...
+
+class UserLimits(_message.Message):
+    __slots__ = ("devices", "ips", "speed", "disconnect", "xray", "singbox", "vpn")
+    DEVICES_FIELD_NUMBER: _ClassVar[int]
+    IPS_FIELD_NUMBER: _ClassVar[int]
+    SPEED_FIELD_NUMBER: _ClassVar[int]
+    DISCONNECT_FIELD_NUMBER: _ClassVar[int]
+    XRAY_FIELD_NUMBER: _ClassVar[int]
+    SINGBOX_FIELD_NUMBER: _ClassVar[int]
+    VPN_FIELD_NUMBER: _ClassVar[int]
+    devices: int
+    ips: int
+    speed: int
+    disconnect: int
+    xray: CoreLimits
+    singbox: CoreLimits
+    vpn: CoreLimits
+    def __init__(self, devices: _Optional[int] = ..., ips: _Optional[int] = ..., speed: _Optional[int] = ..., disconnect: _Optional[int] = ..., xray: _Optional[_Union[CoreLimits, _Mapping]] = ..., singbox: _Optional[_Union[CoreLimits, _Mapping]] = ..., vpn: _Optional[_Union[CoreLimits, _Mapping]] = ...) -> None: ...
+
+class CoreLimits(_message.Message):
+    __slots__ = ("devices", "ips", "speed")
+    DEVICES_FIELD_NUMBER: _ClassVar[int]
+    IPS_FIELD_NUMBER: _ClassVar[int]
+    SPEED_FIELD_NUMBER: _ClassVar[int]
+    devices: int
+    ips: int
+    speed: int
+    def __init__(self, devices: _Optional[int] = ..., ips: _Optional[int] = ..., speed: _Optional[int] = ...) -> None: ...
 
 class Users(_message.Message):
     __slots__ = ("users",)

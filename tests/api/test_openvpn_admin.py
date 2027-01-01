@@ -118,7 +118,7 @@ class TestServerConfigEndpoint:
             token = response.json()["access_token"]
             assert _get(token, f"/api/core/{core['id']}/openvpn").status_code == status.HTTP_403_FORBIDDEN
         finally:
-            client.delete(f"/api/admin/{limited['username']}", headers=auth_headers(access_token))
+            client.delete(f"/api/admin/by-username/{limited['username']}", headers=auth_headers(access_token))
 
 
 class TestPKIEndpoint:
@@ -166,7 +166,7 @@ class TestPKIEndpoint:
             assert _post(token, f"/api/core/{core['id']}/openvpn/pki").status_code == status.HTTP_403_FORBIDDEN
             assert _stored_pki(core["id"]) == before
         finally:
-            client.delete(f"/api/admin/{limited['username']}", headers=auth_headers(access_token))
+            client.delete(f"/api/admin/by-username/{limited['username']}", headers=auth_headers(access_token))
 
 
 class TestUserOvpnEndpoint:
@@ -242,7 +242,7 @@ class TestUserOvpnEndpoint:
             assert _stored_settings(user["id"])["password"] not in response.text
             assert _stored_settings(user["id"])["username"] not in response.text
         finally:
-            client.delete(f"/api/admin/{limited['username']}", headers=auth_headers(access_token))
+            client.delete(f"/api/admin/by-username/{limited['username']}", headers=auth_headers(access_token))
 
 
 class TestNoPrivateKeyEverLeaves:

@@ -18,9 +18,7 @@ from app.settings import subscription_settings
 from app.subscription.client_templates import subscription_client_templates, subscription_xray_templates
 from app.subscription.config_cache import (
     get_or_create_sub_config,
-    get_sub_config,
     make_sub_config_key,
-    put_sub_config,
 )
 from app.utils.helpers import has_markup_unsafe_chars, has_oversized_format_spec
 from app.utils.openvpn import openvpn_core_names
@@ -171,14 +169,6 @@ async def generate_subscription(
             config = base64.b64encode(config.encode()).decode()
         return config
 
-    if config_format != "wireguard":
-        cached = get_sub_config(cache_key)
-        if cached is not None:
-            return cached
-        config = await render()
-        put_sub_config(cache_key, config)
-        return config
-
     return await get_or_create_sub_config(cache_key, render)
 
 
@@ -252,9 +242,13 @@ def apply_custom_format_variables(format_variables: dict, custom_variables: list
         key, raw_value = _custom_variable_parts(variable)
         if not key:
             continue
+        if has_oversized_format_spec(raw_value):
+            # A value saved before the size check stays raw text instead of allocating per request
+            format_variables[key] = raw_value
+            continue
         try:
             format_variables[key] = raw_value.format_map(base_variables)
-        except ValueError, KeyError:
+        except ValueError, KeyError, AttributeError, IndexError, TypeError:
             format_variables[key] = raw_value
 
     return format_variables
@@ -275,6 +269,11 @@ def _format_dynamic_value(value, format_variables: dict):
     if isinstance(value, dict):
         return {key: _format_dynamic_value(item, format_variables) for key, item in value.items()}
     return value
+
+
+def _as_address_list(formatted_address) -> list[str]:
+    """The addresses a host resolved to, as a list; an OpenVPN host has several, every other host one."""
+    return formatted_address if isinstance(formatted_address, list) else [formatted_address]
 
 
 def setup_format_variables(user: UsersResponseWithInbounds, custom_variables: list | tuple | None = None) -> dict:
@@ -551,8 +550,12 @@ async def process_inbounds_and_tags(
         remark = _format_dynamic_value(inbound_copy.remark, format_variables)
         formatted_address = _format_dynamic_value(inbound_copy.address, format_variables)
         # An OpenVPN host keeps every address (a list), each of which is a remote on its own line.
-        checked_addresses = formatted_address if isinstance(formatted_address, list) else [formatted_address]
-        if any(has_markup_unsafe_chars(candidate) for candidate in checked_addresses):
+        # Each format adds the brackets of an IPv6 address where it needs them, so none is kept here.
+        if isinstance(formatted_address, list):
+            formatted_address = [candidate.strip("[]") for candidate in formatted_address]
+        else:
+            formatted_address = formatted_address.strip("[]")
+        if any(has_markup_unsafe_chars(candidate) for candidate in _as_address_list(formatted_address)):
             # Never valid, and links print the address unencoded; covers hosts saved before
             # address validation existed and values that came in through a format variable.
             continue

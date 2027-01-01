@@ -16,6 +16,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
+from .base import uri_host
 
 
 class StandardLinks(BaseSubscription):
@@ -74,6 +75,9 @@ class StandardLinks(BaseSubscription):
         handler = self.protocol_handlers.get(inbound.protocol)
         if not handler:
             return
+
+        if inbound.protocol != "vmess":  # its address is a JSON field, not part of a URI
+            address = uri_host(address)
 
         # Call the handler
         link = handler(remark=remark, address=address, inbound=inbound, settings=settings)
@@ -274,13 +278,7 @@ class StandardLinks(BaseSubscription):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> str:
         """Build Shadowsocks link"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            getattr(inbound, "password", None),
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
         payload = {}
         self._apply_finalmask(payload, "shadowsocks", inbound)
 

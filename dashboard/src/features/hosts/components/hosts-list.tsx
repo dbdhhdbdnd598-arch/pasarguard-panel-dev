@@ -4,6 +4,7 @@ import { type HostAdvanceSearchFormValues, hostAdvanceSearchFormSchema } from '@
 import { HostFormSchema, hostFormDefaultValues, mapXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
 import HostAdvanceSearchModal from '@/features/hosts/dialogs/host-advance-search-modal'
 import { type HostListFilters, HostFilters } from '@/features/hosts/components/host-filters'
+import { getInvalidSettings } from '@/features/hosts/components/host-invalid-settings'
 import { ListGenerator } from '@/components/common/list-generator'
 import { ListGeneratorGrid } from '@/components/common/list-generator-grid'
 import { useHostsListColumns } from '@/features/hosts/components/use-hosts-list-columns'
@@ -30,8 +31,10 @@ function mapHostMuxSettings(settings: BaseHost['mux_settings']) {
         xray: settings.xray
           ? {
               enabled: settings.xray.enabled ?? false,
-              concurrency: settings.xray.concurrency ?? null,
-              xudp_concurrency: settings.xray.xudpConcurrency ?? null,
+              maxInnerConns: settings.xray.maxInnerConns ?? undefined,
+              xudpMaxInnerConns: settings.xray.xudpMaxInnerConns ?? undefined,
+              maxReuseTimes: settings.xray.maxReuseTimes,
+              xudpMaxReuseTimes: settings.xray.xudpMaxReuseTimes,
               xudp_proxy_443: settings.xray.xudpProxyUDP443 ?? 'reject',
             }
           : undefined,
@@ -118,9 +121,8 @@ function mapHostTransportSettings(settings: BaseHost['transport_settings']) {
               tti: settings.kcp_settings.tti ?? undefined,
               uplink_capacity: settings.kcp_settings.uplink_capacity ?? undefined,
               downlink_capacity: settings.kcp_settings.downlink_capacity ?? undefined,
-              congestion: settings.kcp_settings.congestion === null ? undefined : !!settings.kcp_settings.congestion,
-              read_buffer_size: settings.kcp_settings.read_buffer_size ?? undefined,
-              write_buffer_size: settings.kcp_settings.write_buffer_size ?? undefined,
+              cwnd_multiplier: settings.kcp_settings.cwnd_multiplier ?? undefined,
+              max_sending_window: settings.kcp_settings.max_sending_window ?? undefined,
             }
           : undefined,
         tcp_settings: settings.tcp_settings
@@ -371,6 +373,12 @@ export default function HostsList({
 
   const handleDuplicate = async (host: BaseHost) => {
     if (!canCreate || !host) return
+
+    const invalid = getInvalidSettings(host)
+    if (invalid.length) {
+      toast.error(t('hostsDialog.invalidSettingsCopy', { fields: invalid.join(', '), defaultValue: 'This host cannot be duplicated, its stored settings are invalid: {{fields}}. Edit it first.' }))
+      return
+    }
 
     try {
       // Assign a unique priority: one higher than the current maximum
@@ -896,6 +904,7 @@ export default function HostsList({
           }}
           form={form}
           editingHost={!!editingHost}
+          storedHost={editingHost}
           inboundDetails={inbounds}
           isLoadingInbounds={isLoadingInbounds}
         />

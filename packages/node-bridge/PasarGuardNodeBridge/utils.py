@@ -4,22 +4,47 @@ from ipaddress import ip_address
 from grpclib.const import Status
 
 from PasarGuardNodeBridge.common.service_pb2 import (
+    AnyTLS,
+    CoreLimits,
     Hysteria,
     Masque,
     Mtproto,
+    Naive,
     OpenVpnUser,
     Proxy,
     Shadowsocks,
     Trojan,
     User,
+    UserLimits,
     Vless,
     Vmess,
+    Vpn,
     Wireguard,
 )
 
 
-def create_user(email: str, proxies: Proxy, inbounds: list[str]) -> User:
-    return User(email=email, proxies=proxies, inbounds=inbounds)
+def create_user(email: str, proxies: Proxy, inbounds: list[str], limits: UserLimits | None = None) -> User:
+    return User(email=email, proxies=proxies, inbounds=inbounds, limits=limits)
+
+
+def create_limits(
+    devices: int | None = None,
+    ips: int | None = None,
+    speed: int | None = None,
+    disconnect: int | None = None,
+    xray: CoreLimits | None = None,
+    singbox: CoreLimits | None = None,
+    vpn: CoreLimits | None = None,
+) -> UserLimits:
+    """What a user may use at the same time on a node.
+
+    ``None`` leaves the core's default and ``0`` is unlimited. ``speed`` is in kbit/s, for each direction.
+    ``xray``, ``singbox`` and ``vpn`` hold what differs on that kind of core. A new number in ``disconnect``
+    closes the user's open connections once.
+    """
+    return UserLimits(
+        devices=devices, ips=ips, speed=speed, disconnect=disconnect or 0, xray=xray, singbox=singbox, vpn=vpn
+    )
 
 
 def create_proxy(
@@ -28,7 +53,6 @@ def create_proxy(
     vless_flow: str | None = None,
     trojan_password: str | None = None,
     shadowsocks_password: str | None = None,
-    shadowsocks_method: str | None = None,
     wireguard_public_key: str | None = None,
     wireguard_peer_ips: list[str] | None = None,
     hysteria_auth: str | None = None,
@@ -40,6 +64,10 @@ def create_proxy(
     openvpn_username: str | None = None,
     openvpn_password: str | None = None,
     openvpn_max_concurrent_connections: int | None = None,
+    anytls_password: str | None = None,
+    naive_username: str | None = None,
+    naive_password: str | None = None,
+    vpn_password: str | None = None,
 ) -> Proxy:
     if wireguard_peer_ips is None:
         wireguard_peer_ips = []
@@ -55,25 +83,29 @@ def create_proxy(
             max_unique_ips=mtproto_max_unique_ips or 0,
         )
 
-    # Same rule for OpenVPN: a user needs both a username and a password to be an OpenVPN user.
-    open_vpn = None
-    if openvpn_username and openvpn_username.strip() and openvpn_password and openvpn_password.strip():
-        open_vpn = OpenVpnUser(
-            username=openvpn_username,
-            password=openvpn_password,
-            max_concurrent_connections=openvpn_max_concurrent_connections or 0,
-        )
-
     return Proxy(
         vmess=Vmess(id=vmess_id),
         vless=Vless(id=vless_id, flow=vless_flow),
         trojan=Trojan(password=trojan_password),
-        shadowsocks=Shadowsocks(password=shadowsocks_password, method=shadowsocks_method),
+        shadowsocks=Shadowsocks(password=shadowsocks_password),
         wireguard=Wireguard(public_key=wireguard_public_key, peer_ips=wireguard_peer_ips),
         hysteria=Hysteria(auth=hysteria_auth),
         masque=Masque(**{"pass": masque_pass}),
         mtproto=mtproto,
-        open_vpn=open_vpn,
+        # Same rule for OpenVPN: a user needs both a username and a password to be an OpenVPN user.
+        open_vpn=(
+            OpenVpnUser(
+                username=openvpn_username,
+                password=openvpn_password,
+                max_concurrent_connections=openvpn_max_concurrent_connections or 0,
+            )
+            if openvpn_username and openvpn_username.strip() and openvpn_password and openvpn_password.strip()
+            else None
+        ),
+        # Like MTProto, these are left out of users that do not have them.
+        anytls=AnyTLS(password=anytls_password) if anytls_password else None,
+        naive=Naive(username=naive_username, password=naive_password) if naive_username and naive_password else None,
+        vpn=Vpn(password=vpn_password) if vpn_password else None,
     )
 
 

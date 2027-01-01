@@ -131,6 +131,26 @@ def test_the_catch_all_rule_does_not_count_as_an_openvpn_rule(monkeypatch):
     ]
 
 
+def test_a_stored_pattern_that_does_not_compile_does_not_stop_the_settings(monkeypatch):
+    """detect_client_rule skips a pattern that does not compile; so does the default-rule check. A value stored
+    before patterns were checked is served without it, and the settings are still read."""
+    broken = [{"pattern": "{USERNAME:>9999}", "target": "links_base64"}]
+    assert _served_rules(monkeypatch, broken) == [
+        ("(?i)openvpn", ConfigFormat.openvpn),
+        ("{USERNAME:>9999}", ConfigFormat.links_base64),
+    ]
+
+
+def test_the_settings_are_always_returned_whatever_the_stored_rules_are(monkeypatch):
+    for rules in (
+        [],
+        [{"pattern": "^.*", "target": "links"}],
+        [{"pattern": "(", "target": "xray"}],
+        [{"pattern": "(?i)openvpn", "target": "xray"}],
+    ):
+        assert _served_rules(monkeypatch, rules) is not None
+
+
 def test_a_rule_that_names_openvpn_in_its_pattern_is_the_admins(monkeypatch):
     """The admin routes OpenVPN Connect and v2ray together, to links: their rule is kept where they put it."""
     assert _served_rules(monkeypatch, [{"pattern": "^(?i)(openvpn|v2ray)", "target": "links"}]) == [

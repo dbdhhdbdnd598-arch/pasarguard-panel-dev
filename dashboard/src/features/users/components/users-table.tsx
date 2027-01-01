@@ -16,6 +16,7 @@ import {
   bulkRevokeUsersSubscription,
   useGetUsers,
   useGetGroupsSimple,
+  UserListItem,
   UserResponse,
   UserStatus,
 } from '@/service/api'
@@ -38,6 +39,7 @@ import type { AdvanceSearchFormValue } from '@/features/users/forms/advance-sear
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-alert-dialog'
 import { Card, CardContent } from '@/components/ui/card'
+import { refreshSelectedRows } from '@/utils/rowSelection'
 import { removeUsersFromUsersCache } from '@/utils/usersCache'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 
@@ -124,6 +126,7 @@ const parseURLParams = (searchParams: URLSearchParams, defaultItemsPerPage: numb
   const noDataLimit = parseBooleanFlag(searchParams.get('no_data_limit'))
   const noExpire = parseBooleanFlag(searchParams.get('no_expire'))
   const noGroup = parseBooleanFlag(searchParams.get('no_group'))
+  const noAdmin = parseBooleanFlag(searchParams.get('no_admin'))
 
   return {
     page: Math.max(0, page),
@@ -132,7 +135,7 @@ const parseURLParams = (searchParams: URLSearchParams, defaultItemsPerPage: numb
     search: isId ? undefined : search,
     ids,
     status,
-    admin: admin.length > 0 ? admin : undefined,
+    admin: !noAdmin && admin.length > 0 ? admin : undefined,
     group: noGroup ? undefined : group.length > 0 ? group : undefined,
     isProtocol,
     isId,
@@ -146,6 +149,7 @@ const parseURLParams = (searchParams: URLSearchParams, defaultItemsPerPage: numb
     noDataLimit,
     noExpire,
     noGroup,
+    noAdmin,
   }
 }
 
@@ -186,6 +190,7 @@ const UsersTable = memo(() => {
         admin: urlParams.admin,
         group: urlParams.group,
         no_group: urlParams.noGroup || undefined,
+        no_admin: urlParams.noAdmin || undefined,
         data_limit_min: toOptionalBytesFilter(urlParams.dataLimitMin),
         data_limit_max: toOptionalBytesFilter(urlParams.dataLimitMax),
         expire_after: urlParams.expireAfter,
@@ -206,8 +211,9 @@ const UsersTable = memo(() => {
   const [isEditModalOpen, setEditModalOpen] = useState(false)
   const [selectedUser, setSelectedUser] = useState<UserResponse | null>(null)
   const clearSelectedUserTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [selectedUserIds, setSelectedUserIds] = useState<number[]>([])
-  const [resetSelectionKey, setResetSelectionKey] = useState(0)
+  const [selectedUsersById, setSelectedUsersById] = useState<Record<number, UserListItem>>({})
+  const selectedUsers = useMemo(() => Object.values(selectedUsersById), [selectedUsersById])
+  const selectedUserIds = useMemo(() => selectedUsers.map(user => user.id), [selectedUsers])
   const [bulkAction, setBulkAction] = useState<'delete' | 'reset' | 'revoke' | 'disable' | 'enable' | 'apply_template' | null>(null)
   const [isBulkSetOwnerModalOpen, setIsBulkSetOwnerModalOpen] = useState(false)
   const [isBulkApplyTemplateModalOpen, setIsBulkApplyTemplateModalOpen] = useState(false)
@@ -245,6 +251,7 @@ const UsersTable = memo(() => {
     admin?: string[]
     group?: number[]
     no_group?: boolean
+    no_admin?: boolean
     data_limit_min?: number | null
     data_limit_max?: number | null
     expire_after?: string | null
@@ -303,6 +310,9 @@ const UsersTable = memo(() => {
     if (filters.no_group) {
       searchParams.set('no_group', 'true')
     }
+    if (filters.no_admin) {
+      searchParams.set('no_admin', 'true')
+    }
     if (filters.data_limit_min) {
       searchParams.set('data_limit_min', String(bytesToFormGigabytes(filters.data_limit_min)))
     }
@@ -344,6 +354,7 @@ const UsersTable = memo(() => {
     filters.admin,
     filters.group,
     filters.no_group,
+    filters.no_admin,
     filters.data_limit_min,
     filters.data_limit_max,
     filters.expire_after,
@@ -370,6 +381,7 @@ const UsersTable = memo(() => {
       no_data_limit: urlParams.noDataLimit,
       no_expire: urlParams.noExpire,
       no_group: urlParams.noGroup,
+      no_admin: urlParams.noAdmin,
       data_limit_min: urlParams.dataLimitMin,
       data_limit_max: urlParams.dataLimitMax,
       expire_after: urlParams.expireAfter ? new Date(urlParams.expireAfter) : undefined,
@@ -456,6 +468,7 @@ const UsersTable = memo(() => {
       advanceSearchForm.setValue('admin', filters.admin || [])
       advanceSearchForm.setValue('group', filters.group || [])
       advanceSearchForm.setValue('no_group', Boolean(filters.no_group))
+      advanceSearchForm.setValue('no_admin', Boolean(filters.no_admin))
       advanceSearchForm.setValue('is_id', Boolean(filters.ids?.length || filters.is_id))
       advanceSearchForm.setValue('is_protocol', Boolean(filters.proxy_id || filters.is_protocol))
       advanceSearchForm.setValue('is_username', !Boolean(filters.proxy_id || filters.is_protocol || filters.ids?.length || filters.is_id))
@@ -476,6 +489,7 @@ const UsersTable = memo(() => {
     filters.admin,
     filters.group,
     filters.no_group,
+    filters.no_admin,
     filters.proxy_id,
     filters.is_protocol,
     filters.is_id,
@@ -553,6 +567,10 @@ const UsersTable = memo(() => {
       if (nextNoGroup !== filters.no_group) {
         setFilters(prev => ({ ...prev, no_group: nextNoGroup }))
       }
+      const nextNoAdmin = urlParams.noAdmin || undefined
+      if (nextNoAdmin !== filters.no_admin) {
+        setFilters(prev => ({ ...prev, no_admin: nextNoAdmin }))
+      }
       const nextDataLimitMin = toOptionalBytesFilter(urlParams.dataLimitMin)
       if (nextDataLimitMin !== filters.data_limit_min) {
         setFilters(prev => ({ ...prev, data_limit_min: nextDataLimitMin }))
@@ -602,6 +620,7 @@ const UsersTable = memo(() => {
     filters.admin,
     filters.group,
     filters.no_group,
+    filters.no_admin,
     filters.data_limit_min,
     filters.data_limit_max,
     filters.expire_after,
@@ -728,7 +747,8 @@ const UsersTable = memo(() => {
       return hasChanged ? updated : prev
     })
 
-    if ('search' in newFilters) {
+    // Filters that are removed ask for the first page with offset 0
+    if ('search' in newFilters || newFilters.offset === 0) {
       setCurrentPage(0)
     }
   }, [])
@@ -744,16 +764,45 @@ const UsersTable = memo(() => {
   }, [refetch])
 
   const clearSelection = useCallback(() => {
-    setResetSelectionKey(prev => prev + 1)
-    setSelectedUserIds([])
+    setSelectedUsersById({})
   }, [])
+
+  // Keep selections across pages, page sizes, sorting and refreshes, but start over for a different search or filter.
+  const selectionFilterKey = JSON.stringify({ ...filters, offset: undefined, limit: undefined, sort: undefined })
+  useEffect(clearSelection, [clearSelection, selectionFilterKey])
+
+  const handleSelectionChange = useCallback(
+    (ids: number[]) => {
+      const visibleUsers = new Map(usersData?.users.map(user => [user.id, user]))
+      setSelectedUsersById(previous => {
+        const next: Record<number, UserListItem> = {}
+        for (const id of ids) {
+          const user = visibleUsers.get(id) ?? previous[id]
+          if (user) next[id] = user
+        }
+        return next
+      })
+    },
+    [usersData],
+  )
+
+  // Users picked on other pages stay selected. On the page itself a refresh updates them, and drops the ones that left it
+  // (deleted, or no longer matching the filter), so that bulk actions do not reach a user who silently went away.
+  const pageKey = JSON.stringify(filters)
+  const shownPageRef = useRef<{ key: string; ids: number[] }>({ key: '', ids: [] })
+  useEffect(() => {
+    if (!usersData || isPlaceholderData) return
+    const gone = shownPageRef.current.key === pageKey ? shownPageRef.current.ids : []
+    shownPageRef.current = { key: pageKey, ids: usersData.users.map(user => user.id) }
+    setSelectedUsersById(previous => refreshSelectedRows(previous, usersData.users, gone))
+  }, [usersData, isPlaceholderData, pageKey])
 
   const invalidateUsers = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['/api/users'] })
   }, [queryClient])
 
   const selectedCount = selectedUserIds.length
-  const selectedUsers = (usersData?.users || []).filter(user => selectedUserIds.includes(user.id))
+  const offPageCount = selectedCount - (usersData?.users ?? []).filter(user => selectedUsersById[user.id]).length
   const selectedDisableEligibleIds = selectedUsers.filter(user => user.status !== 'disabled').map(user => user.id)
   const selectedEnableEligibleIds = selectedUsers.filter(user => user.status === 'disabled').map(user => user.id)
   const disableEligibleCount = selectedDisableEligibleIds.length
@@ -1020,9 +1069,10 @@ const UsersTable = memo(() => {
       search: values.is_protocol || values.is_id ? undefined : currentSearch,
       proxy_id: values.is_protocol ? currentSearch : undefined,
       ids: values.is_id ? parseIdsInput(currentSearch) : undefined,
-      admin: values.admin && values.admin.length > 0 ? values.admin : undefined,
+      admin: !values.no_admin && values.admin && values.admin.length > 0 ? values.admin : undefined,
       group: values.no_group ? undefined : values.group && values.group.length > 0 ? values.group : undefined,
       no_group: values.no_group || undefined,
+      no_admin: values.no_admin || undefined,
       status: values.status && values.status !== '0' ? values.status : undefined,
       no_data_limit: values.no_data_limit || undefined,
       no_expire: values.no_expire || undefined,
@@ -1084,6 +1134,7 @@ const UsersTable = memo(() => {
       no_data_limit: false,
       no_expire: false,
       no_group: false,
+      no_admin: false,
       online: false,
       admin: [],
       group: [],
@@ -1101,6 +1152,7 @@ const UsersTable = memo(() => {
       admin: undefined,
       group: undefined,
       no_group: undefined,
+      no_admin: undefined,
       status: undefined,
       data_limit_min: undefined,
       data_limit_max: undefined,
@@ -1130,6 +1182,7 @@ const UsersTable = memo(() => {
     filters.admin?.length ||
     filters.group?.length ||
     filters.no_group ||
+    filters.no_admin ||
     filters.data_limit_min ||
     filters.data_limit_max ||
     filters.expire_after ||
@@ -1183,8 +1236,9 @@ const UsersTable = memo(() => {
       {canBulkMutateUsers && (
         <BulkActionsBar
           selectedCount={selectedCount}
+          offPageCount={offPageCount}
           onClear={clearSelection}
-          // While the table shows loading rows the selected users are out of sight, so no bulk action until they are back
+          // Wait for the current page to finish loading before applying the selection.
           actions={isPageLoading ? bulkActions.map(action => ({ ...action, disabled: true })) : bulkActions}
         />
       )}
@@ -1228,8 +1282,8 @@ const UsersTable = memo(() => {
           isLoading={true}
           isFetching={false}
           onEdit={canUpdateUsers ? handleEdit : undefined}
-          onSelectionChange={setSelectedUserIds}
-          resetSelectionKey={resetSelectionKey}
+          selectedUserIds={selectedUserIds}
+          onSelectionChange={handleSelectionChange}
         />
       )}
       {!isEmpty && !isSearchEmpty && !isCurrentlyLoading && (
@@ -1242,8 +1296,8 @@ const UsersTable = memo(() => {
           isLoading={false}
           isFetching={isPageLoading}
           onEdit={canUpdateUsers ? handleEdit : undefined}
-          onSelectionChange={setSelectedUserIds}
-          resetSelectionKey={resetSelectionKey}
+          selectedUserIds={selectedUserIds}
+          onSelectionChange={handleSelectionChange}
         />
       )}
       <PaginationControls

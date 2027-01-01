@@ -438,7 +438,7 @@ class PackageMetadataTest(unittest.TestCase):
     def test_declares_the_upstream_name_version_and_python_range(self):
         project = package_project_table()
         self.assertEqual(project["name"], "pasarguard-node-bridge")
-        self.assertEqual(project["version"], "0.11.2")
+        self.assertEqual(project["version"], "0.14.0")
         self.assertEqual(project["requires-python"], ">=3.12")
         # No SPDX expression: upstream ships only the LICENSE file and claims nothing else.
         self.assertNotIn("license", project)

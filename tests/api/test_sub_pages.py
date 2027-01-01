@@ -95,7 +95,7 @@ def served_user(access_token):
     operator, headers = _operator(access_token)
     user = create_user(access_token, group_ids=[group["id"]])
     moved = client.put(
-        f"/api/user/{user['username']}/set_owner",
+        f"/api/user/by-username/{user['username']}/set_owner",
         params={"admin_username": operator["username"]},
         headers=auth_headers(access_token),
     )
@@ -196,7 +196,7 @@ def test_a_path_typed_by_the_owner_is_shown_as_another_page(access_token, galler
     target.parent.mkdir()
     target.write_text("<html>SPECIAL</html>", encoding="utf-8")
     typed = client.put(
-        f"/api/admin/{operator['username']}",
+        f"/api/admin/by-username/{operator['username']}",
         headers=auth_headers(access_token),
         json={"sub_template": "special/page.html"},
     )
@@ -233,7 +233,7 @@ def test_role_feature_switches_choosing_off_and_keeps_the_page(access_token, gal
     _add_page(gallery, "mine", "<html>MINE</html>")
     try:
         moved = client.put(
-            f"/api/user/{user['username']}/set_owner",
+            f"/api/user/by-username/{user['username']}/set_owner",
             params={"admin_username": operator["username"]},
             headers=owner_headers,
         )

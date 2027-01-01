@@ -100,14 +100,23 @@ def has_markup_unsafe_chars(value: str) -> bool:
 MAX_FORMAT_SPEC_NUMBER = 256
 
 
+def has_balanced_braces(value: str) -> bool:
+    """Returns False for text such as ``Welcome :}``. It is never formatted, only shown as it is."""
+    try:
+        list(Formatter().parse(value))
+    except ValueError:
+        return False
+    return True
+
+
 def has_oversized_format_spec(value: str) -> bool:
     """Returns True if a format field in value has a width or precision above MAX_FORMAT_SPEC_NUMBER, or a nested
     field (``{USERNAME:>{PAD}}``) whose size is only known when it renders."""
     try:
         specs = [spec for _, field, spec, _ in Formatter().parse(value) if field is not None and spec]
     except ValueError:
-        # Unbalanced braces: str.format_map rejects the value before it formats anything
-        return False
+        # Unbalanced braces: str.format_map formats every field before the stray brace, and only then fails
+        return True
     for spec in specs:
         if "{" in spec:
             return True

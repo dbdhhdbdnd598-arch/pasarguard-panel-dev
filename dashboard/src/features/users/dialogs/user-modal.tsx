@@ -26,8 +26,6 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
 import {
-  getGeneralSettings,
-  getGetGeneralSettingsQueryKey,
   getGetGroupsSimpleQueryKey,
   modifyUserById,
   setUserDisabledById,
@@ -49,9 +47,10 @@ import { parseDateInput } from '@/utils/dateTimeParsing'
 import { bytesToFormGigabytes, formatBytes, formGigabytesToBytes, gbToBytes } from '@/utils/formatByte'
 import { invalidateUserMetricsQueries, upsertUserInUsersCache } from '@/utils/usersCache'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
+import { resetStrategyForSubmit } from '@/utils/resetStrategy'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarClock,
   CalendarPlus,
@@ -331,9 +330,10 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   const canViewAllUserIps = hasScopeAll(admin, 'users', 'read')
   const canUseResetStrategy = admin?.role?.features?.can_use_reset_strategy !== false
   const canUseNextPlan = admin?.role?.features?.can_use_next_plan !== false
-  const requireTemplateForCreate = !editingUser && admin?.role?.access?.require_template === true
+  // The API refuses edits by hand from these admins as well, so they change a user by applying a template.
+  const requireTemplate = admin?.role?.access?.require_template === true
   const canUseUserTemplates = hasPermission(admin, 'templates', 'read_simple')
-  const showTemplateTab = canUseUserTemplates || requireTemplateForCreate
+  const showTemplateTab = canUseUserTemplates || requireTemplate
   const dir = useDirDetection()
   const isDrawer = useIsMobile()
   const handleError = useDynamicErrorHandler()
@@ -342,10 +342,10 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   const [activeTab, setActiveTab] = useState<'groups' | 'templates'>('groups')
   const tabs = React.useMemo(
     () => [
-      ...(requireTemplateForCreate ? [] : [{ id: 'groups' as const, label: 'groups', icon: Group }]),
+      ...(requireTemplate ? [] : [{ id: 'groups' as const, label: 'groups', icon: Group }]),
       ...(showTemplateTab ? [{ id: 'templates' as const, label: 'templates.title', icon: Layers }] : []),
     ],
-    [requireTemplateForCreate, showTemplateTab],
+    [requireTemplate, showTemplateTab],
   )
   const [nextPlanEnabled, setNextPlanEnabled] = useState(false)
   const [nextPlanManuallyDisabled, setNextPlanManuallyDisabled] = useState(false)
@@ -444,7 +444,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
         }
         setTouchedFields({})
         setIsFormValid(false)
-        setActiveTab(requireTemplateForCreate ? 'templates' : 'groups')
+        setActiveTab(requireTemplate ? 'templates' : 'groups')
         setSelectedTemplateId(null)
         setNextPlanEnabled(false)
         setNextPlanManuallyDisabled(false)
@@ -452,7 +452,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       }
       onOpenChange(open)
     },
-    [form, onOpenChange, editingUser, nextPlanEnabled, requireTemplateForCreate],
+    [form, onOpenChange, editingUser, nextPlanEnabled, requireTemplate],
   )
 
   const handleFieldChange = React.useCallback(
@@ -509,7 +509,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   useEffect(() => {
     if (!isDialogOpen) return
 
-    if (requireTemplateForCreate && activeTab !== 'templates') {
+    if (requireTemplate && activeTab !== 'templates') {
       setActiveTab('templates')
       return
     }
@@ -517,7 +517,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
     if (!tabs.some(tab => tab.id === activeTab)) {
       setActiveTab(tabs[0]?.id ?? 'groups')
     }
-  }, [activeTab, isDialogOpen, requireTemplateForCreate, tabs])
+  }, [activeTab, isDialogOpen, requireTemplate, tabs])
 
   useEffect(() => {
     if (canUseResetStrategy) return
@@ -555,13 +555,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       },
     },
   )
-
-  const { data: generalSettings } = useQuery({
-    queryKey: getGetGeneralSettingsQueryKey(),
-    queryFn: () => getGeneralSettings(),
-    enabled: isDialogOpen,
-    refetchOnMount: true,
-  })
 
   const syncUserCacheFromApiResponse = (user: UserResponse, options?: { allowInsert?: boolean; notifySuccessCallback?: boolean }) => {
     upsertUserInUsersCache(queryClient, user, { allowInsert: options?.allowInsert ?? false })
@@ -768,7 +761,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   // Update validateAllFields function
   const validateAllFields = (currentValues: any, touchedFields: any, isSubmit: boolean = false) => {
     try {
-      if (requireTemplateForCreate && !selectedTemplateId) {
+      if (requireTemplate && !selectedTemplateId) {
         form.clearErrors()
         form.setError('user_template_id' as any, {
           type: 'manual',
@@ -989,7 +982,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
           return
         }
 
-        if (requireTemplateForCreate) {
+        if (requireTemplate) {
           toast.error(t('validation.required', { field: t('userDialog.selectTemplate', { defaultValue: 'Select Template' }) }))
           setActiveTab('templates')
           return
@@ -1093,7 +1086,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
           ...preparedValues,
           data_limit: formGigabytesToBytes(normalizedDataLimitGb, editingUser ? editingUserData?.data_limit : undefined),
           hwid_limit: preparedValues.hwid_limit == null ? null : Number.isFinite(Number(preparedValues.hwid_limit)) ? Math.round(Number(preparedValues.hwid_limit)) : null,
-          data_limit_reset_strategy: canUseResetStrategy && hasDataLimit ? preparedValues.data_limit_reset_strategy : 'no_reset',
+          data_limit_reset_strategy: resetStrategyForSubmit(preparedValues.data_limit_reset_strategy, { allowed: canUseResetStrategy, editing: editingUser, hasDataLimit }),
           expire: preparedValues.expire,
           ...(hasProxySettings ? { proxy_settings: cleanedProxySettings } : {}),
         }
@@ -1199,7 +1192,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
         setLoading(false)
       }
     },
-    [canUseNextPlan, canUseResetStrategy, editingUser, editingUserData, editingUserId, form, handleTemplateMutation, onOpenChange, requireTemplateForCreate, selectedTemplateId, status, t, touchedFields],
+    [canUseNextPlan, canUseResetStrategy, editingUser, editingUserData, editingUserId, form, handleTemplateMutation, onOpenChange, requireTemplate, selectedTemplateId, status, t, touchedFields],
   )
 
   // Helper for cryptographically secure random integer
@@ -1345,9 +1338,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
             {} as Record<string, unknown>,
           )
 
-          if (protocol === 'shadowsocks' && !cleanedProtocolSettings.method) {
-            delete cleanedProtocolSettings.method
-          }
 
           if (Object.keys(cleanedProtocolSettings).length > 0) {
             acc[protocol] = cleanedProtocolSettings
@@ -1473,16 +1463,9 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       if (!editingUser) {
         form.setValue('proxy_settings', undefined)
         form.setValue('data_limit', 0)
-        if (generalSettings) {
-          const validMethods = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-poly1305'] as const
-          const method = validMethods.find(m => m === generalSettings.default_method)
-          if (method) {
-            form.setValue('proxy_settings.shadowsocks.method', method)
-          }
-        }
       }
     }
-  }, [isDialogOpen, editingUser, generalSettings, form])
+  }, [isDialogOpen, editingUser, form])
 
   const actionsMenu = editingUser && (
     <DropdownMenu modal={false} open={isActionsMenuOpen} onOpenChange={setActionsMenuOpen}>
@@ -2111,38 +2094,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                                       <RefreshCcw className="h-3 w-3" />
                                     </Button>
                                   </div>
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                          <FormField
-                            control={form.control}
-                            name="proxy_settings.shadowsocks.method"
-                            render={({ field }) => (
-                              <FormItem className="mb-2">
-                                <FormLabel>
-                                  {t('userDialog.proxySettings.shadowsocks')} {t('userDialog.proxySettings.method')}
-                                </FormLabel>
-                                <FormControl>
-                                  <Select
-                                    value={field.value ?? ''}
-                                    onValueChange={val => {
-                                      const methodValue = val || undefined
-                                      field.onChange(methodValue)
-                                      handleFieldChange('proxy_settings.shadowsocks.method', methodValue)
-                                    }}
-                                  >
-                                    <SelectTrigger>
-                                      <SelectValue placeholder={t('userDialog.proxySettings.method')} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="aes-128-gcm">aes-128-gcm</SelectItem>
-                                      <SelectItem value="aes-256-gcm">aes-256-gcm</SelectItem>
-                                      <SelectItem value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</SelectItem>
-                                      <SelectItem value="xchacha20-poly1305">xchacha20-poly1305</SelectItem>
-                                    </SelectContent>
-                                  </Select>
                                 </FormControl>
                                 <FormMessage />
                               </FormItem>

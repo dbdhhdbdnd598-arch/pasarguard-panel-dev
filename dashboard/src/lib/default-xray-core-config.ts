@@ -1,3 +1,15 @@
+export const DEFAULT_XRAY_OUTBOUNDS = [
+  {
+    protocol: 'direct',
+    tag: 'DIRECT',
+  },
+  {
+    protocol: 'direct',
+    tag: 'BLOCK',
+    settings: { firewall: [{ action: 'block', delay: 0, logLevel: 'none' }] },
+  },
+]
+
 export const DEFAULT_XRAY_CORE_CONFIG: Record<string, unknown> = {
   policy: {
     levels: {
@@ -7,7 +19,7 @@ export const DEFAULT_XRAY_CORE_CONFIG: Record<string, unknown> = {
     },
   },
   log: {
-    loglevel: 'info',
+    logLevel: 'info',
   },
   inbounds: [
     {
@@ -21,16 +33,7 @@ export const DEFAULT_XRAY_CORE_CONFIG: Record<string, unknown> = {
       },
     },
   ],
-  outbounds: [
-    {
-      protocol: 'freedom',
-      tag: 'DIRECT',
-    },
-    {
-      protocol: 'blackhole',
-      tag: 'BLOCK',
-    },
-  ],
+  outbounds: DEFAULT_XRAY_OUTBOUNDS,
   burstObservatory: {
     subjectSelector: ['DIRECT'],
     pingConfig: {

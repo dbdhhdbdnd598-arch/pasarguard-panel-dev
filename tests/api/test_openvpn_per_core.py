@@ -466,7 +466,7 @@ def test_per_core_default_and_all_have_a_cache_entry_each_and_a_repeat_is_served
     from app.subscription import config_cache
 
     # A format other than WireGuard is rendered then stored with put_sub_config; a repeat is served by
-    # get_sub_config and never reaches the put.
+    # get_sub_config and never reaches the put. The put is looked up by name inside config_cache's own render.
     rendered: list[str] = []
     original = config_cache.put_sub_config
 
@@ -474,7 +474,7 @@ def test_per_core_default_and_all_have_a_cache_entry_each_and_a_repeat_is_served
         rendered.append(key[2])
         return original(key, value)
 
-    monkeypatch.setattr("app.subscription.share.put_sub_config", _spy)
+    monkeypatch.setattr("app.subscription.config_cache.put_sub_config", _spy)
     user, core_a, core_b = two_cores["user"], two_cores["core_a"], two_cores["core_b"]
     suffixes = (f"?core={core_a['id']}", f"?core={core_b['id']}", "", "/all", f"?core={core_a['id']}")
 

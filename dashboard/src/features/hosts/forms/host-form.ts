@@ -9,8 +9,10 @@ interface Brutal {
 
 interface XrayMuxSettings {
   enabled?: boolean
-  concurrency: number | null
-  xudp_concurrency: number | null
+  maxInnerConns?: number | null
+  xudpMaxInnerConns?: number | null
+  maxReuseTimes?: number | null
+  xudpMaxReuseTimes?: number | null
   xudp_proxy_443: string
 }
 
@@ -162,9 +164,8 @@ export interface HostFormValues {
       tti?: number
       uplink_capacity?: number
       downlink_capacity?: number
-      congestion?: boolean
-      read_buffer_size?: number
-      write_buffer_size?: number
+      cwnd_multiplier?: number
+      max_sending_window?: number
     }
     tcp_settings?: {
       header?: string
@@ -347,9 +348,8 @@ const transportSettingsSchema = z
         tti: z.number().nullish().optional(),
         uplink_capacity: z.number().nullish().optional(),
         downlink_capacity: z.number().nullish().optional(),
-        congestion: z.boolean().nullish().optional(),
-        read_buffer_size: z.number().nullish().optional(),
-        write_buffer_size: z.number().nullish().optional(),
+        cwnd_multiplier: z.number().int().min(1).max(4294967295).nullish(),
+        max_sending_window: z.number().int().min(1).max(4294967295).nullish(),
       })
       .nullish()
       .optional(),
@@ -549,8 +549,10 @@ export const HostFormSchema = z.object({
       xray: z
         .object({
           enabled: z.boolean().optional(),
-          concurrency: z.number().nullable().optional(),
-          xudp_concurrency: z.number().nullable().optional(),
+          maxInnerConns: z.number().int().min(0).max(32767).nullish(),
+          xudpMaxInnerConns: z.number().int().min(0).max(32767).nullish(),
+          maxReuseTimes: z.number().int().min(0).max(2147483647).nullish(),
+          xudpMaxReuseTimes: z.number().int().min(0).max(2147483647).nullish(),
           xudp_proxy_443: z.enum(['reject', 'allow', 'skip']).nullable().optional(),
         })
         .optional(),

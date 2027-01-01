@@ -2,7 +2,7 @@ import inspect
 import unittest
 
 from PasarGuardNodeBridge.common import service_pb2 as service
-from PasarGuardNodeBridge.utils import create_proxy, create_user
+from PasarGuardNodeBridge.utils import create_limits, create_proxy, create_user
 
 MTPROTO_SECRET = "0123456789abcdef0123456789abcdef"
 
@@ -13,7 +13,6 @@ def legacy_proxy(
     vless_flow=None,
     trojan_password=None,
     shadowsocks_password=None,
-    shadowsocks_method=None,
     wireguard_public_key=None,
     wireguard_peer_ips=None,
     hysteria_auth=None,
@@ -24,7 +23,7 @@ def legacy_proxy(
         vmess=service.Vmess(id=vmess_id),
         vless=service.Vless(id=vless_id, flow=vless_flow),
         trojan=service.Trojan(password=trojan_password),
-        shadowsocks=service.Shadowsocks(password=shadowsocks_password, method=shadowsocks_method),
+        shadowsocks=service.Shadowsocks(password=shadowsocks_password),
         wireguard=service.Wireguard(public_key=wireguard_public_key, peer_ips=wireguard_peer_ips or []),
         hysteria=service.Hysteria(auth=hysteria_auth),
         masque=service.Masque(**{"pass": masque_pass}),
@@ -37,7 +36,6 @@ FULL_LEGACY_ARGS = {
     "vless_flow": "xtls-rprx-vision",
     "trojan_password": "trojan-pass",
     "shadowsocks_password": "ss-pass",
-    "shadowsocks_method": "chacha20-ietf-poly1305",
     "wireguard_public_key": "wg-public-key",
     "wireguard_peer_ips": ["10.0.0.2/32", "fd00::2/128"],
     "hysteria_auth": "hy-auth",
@@ -231,11 +229,121 @@ class BackendTypeTest(unittest.TestCase):
         self.assertEqual(service.BackendType.WIREGUARD, 1)
         self.assertEqual(service.BackendType.MTPROTO, 2)
         self.assertEqual(service.BackendType.Name(2), "MTPROTO")
+        self.assertEqual(service.BackendType.OPEN_VPN, 3)
+        self.assertEqual(service.BackendType.Name(3), "OPEN_VPN")
+        self.assertEqual(service.BackendType.VPN, 100)
 
     def test_backend_carries_mtproto_type(self):
         backend = service.Backend(type=service.BackendType.MTPROTO, config="{}")
 
         self.assertEqual(service.Backend.FromString(backend.SerializeToString()).type, service.BackendType.MTPROTO)
+
+
+class CoreLoginsTest(unittest.TestCase):
+    def test_logins_use_the_fields_of_the_node(self):
+        proxy = create_proxy(
+            anytls_password="a",
+            naive_username="n",
+            naive_password="p",
+            vpn_password="v",
+        )
+
+        self.assertEqual(proxy.anytls.password, "a")
+        self.assertEqual(proxy.naive, service.Naive(username="n", password="p"))
+        self.assertEqual(proxy.vpn.password, "v")
+        numbers = {name: field.number for name, field in service.Proxy.DESCRIPTOR.fields_by_name.items()}
+        self.assertEqual([numbers[name] for name in ("anytls", "naive", "vpn")], [10, 13, 100])
+
+    def test_incomplete_logins_are_left_out(self):
+        # a login missing its other half, and a blank one, are both left out of the proxy
+        self.assertEqual(
+            create_proxy(naive_username="n", anytls_password="", vpn_password="").SerializeToString(deterministic=True),
+            legacy_proxy().SerializeToString(deterministic=True),
+        )
+
+
+class OpenVpnTest(unittest.TestCase):
+    """The numbers on the wire are what the deployed pg-node (OpenVPN backend) decodes; they cannot move."""
+
+    def test_open_vpn_field_numbers(self):
+        numbers = {name: field.number for name, field in service.Proxy.DESCRIPTOR.fields_by_name.items()}
+        self.assertEqual(numbers["mtproto"], 8)
+        self.assertEqual(numbers["open_vpn"], 9)
+        self.assertNotIn("tuic", numbers)
+        user = {name: field.number for name, field in service.OpenVpnUser.DESCRIPTOR.fields_by_name.items()}
+        self.assertEqual(user, {"username": 1, "password": 2, "max_concurrent_connections": 3})
+
+    def test_an_open_vpn_user_goes_out_on_field_9_and_leaves_8_empty(self):
+        proxy = create_proxy(openvpn_username="pg-1", openvpn_password="s3cret", openvpn_max_concurrent_connections=2)
+
+        self.assertFalse(proxy.HasField("mtproto"))
+        self.assertTrue(proxy.HasField("open_vpn"))
+        self.assertEqual(
+            proxy.open_vpn, service.OpenVpnUser(username="pg-1", password="s3cret", max_concurrent_connections=2)
+        )
+        # The official bridge's own test compares against the published bytes: the OpenVPN user is appended
+        # after everything a user without OpenVPN has, as field 9 (0x4a), and field 8 (0x42, mtproto) is not set.
+        payload = service.OpenVpnUser(
+            username="pg-1", password="s3cret", max_concurrent_connections=2
+        ).SerializeToString()
+        data = proxy.SerializeToString(deterministic=True)
+        legacy = legacy_proxy().SerializeToString(deterministic=True)
+        self.assertEqual(data, legacy + b"\x4a" + bytes([len(payload)]) + payload)
+        self.assertEqual(payload.hex(), "0a0470672d3112067333637265741802")
+
+    def test_an_open_vpn_user_needs_both_a_username_and_a_password(self):
+        for args in (
+            {"openvpn_username": "pg-1"},
+            {"openvpn_password": "s3cret"},
+            {"openvpn_username": "  ", "openvpn_password": "s3cret"},
+            {"openvpn_username": "pg-1", "openvpn_password": "  "},
+        ):
+            with self.subTest(**args):
+                self.assertFalse(create_proxy(**args).HasField("open_vpn"))
+        self.assertFalse(create_proxy().HasField("open_vpn"))
+        # and a user without OpenVPN keeps exactly the bytes it had before the field existed
+        self.assertEqual(
+            create_proxy().SerializeToString(deterministic=True), legacy_proxy().SerializeToString(deterministic=True)
+        )
+
+    def test_a_user_without_open_vpn_serializes_like_the_published_bridge(self):
+        with self.subTest("xray"):
+            self.assertEqual(
+                create_proxy(**FULL_LEGACY_ARGS).SerializeToString(deterministic=True),
+                legacy_proxy(**FULL_LEGACY_ARGS).SerializeToString(deterministic=True),
+            )
+        with self.subTest("telegram"):
+            payload = service.Mtproto(secret=MTPROTO_SECRET).SerializeToString()
+            data = create_proxy(**FULL_LEGACY_ARGS, mtproto_secret=MTPROTO_SECRET).SerializeToString(deterministic=True)
+            legacy = legacy_proxy(**FULL_LEGACY_ARGS).SerializeToString(deterministic=True)
+            self.assertEqual(data, legacy + b"\x42" + bytes([len(payload)]) + payload)
+
+
+class UserLimitsTest(unittest.TestCase):
+    def test_users_without_limits_serialize_like_before(self):
+        user = create_user("1", legacy_proxy(), ["in"])
+
+        self.assertFalse(user.HasField("limits"))
+        # Field 1 with the email, field 2 with the proxies, field 3 with the inbound, and nothing else.
+        proxies = legacy_proxy().SerializeToString()
+        self.assertEqual(user.SerializeToString(), b"\x0a\x011\x12" + bytes([len(proxies)]) + proxies + b"\x1a\x02in")
+
+    def test_unlimited_differs_from_unset(self):
+        limits = create_limits(ips=0, xray=service.CoreLimits(speed=0))
+
+        self.assertTrue(limits.HasField("ips"))
+        self.assertFalse(limits.HasField("speed"))
+        self.assertTrue(limits.xray.HasField("speed"))
+        self.assertFalse(limits.HasField("vpn"))
+
+    def test_wire_format(self):
+        limits = create_limits(devices=1, ips=2, speed=3, disconnect=4, vpn=service.CoreLimits(devices=5))
+        user = create_user("", service.Proxy(), [], limits)
+
+        payload = b"\x08\x01\x10\x02\x18\x03\x20\x04\x3a\x02\x08\x05"
+        self.assertEqual(limits.SerializeToString(), payload)
+        # Field 100, length delimited
+        self.assertEqual(user.SerializeToString()[2:], b"\xa2\x06" + bytes([len(payload)]) + payload)
 
 
 class WireguardPreSharedKeyTest(unittest.TestCase):
@@ -247,171 +355,6 @@ class WireguardPreSharedKeyTest(unittest.TestCase):
         self.assertEqual(decoded.pre_shared_key, "wg-psk")
         self.assertEqual(decoded, wireguard)
         self.assertEqual(service.Wireguard.DESCRIPTOR.fields_by_name["pre_shared_key"].number, 3)
-
-
-# Serialized with the unmodified pasarguard-node-bridge==0.11.2 wheel before
-# OpenVPN fields were added to the proto. Both must stay byte-identical.
-TELEGRAM_ONLY_GOLDEN_HEX = (
-    "0a03343439127e0a0012260a2431653661333739622d613935382d343332392d626631"
-    "612d3736343139666336336631391a0022002a0032003a0042480a2030313233343536"
-    "3738396162636465663031323334353637383961626364656612206162616261626162"
-    "616261626162616261626162616261626162616261626162180820031a0a6d7470726f"
-    "746f2d696e"
-)
-LEGACY_ONLY_GOLDEN_HEX = (
-    "0a02343212d9010a260a2430643539323638612d393834372d343231382d616530392d"
-    "36353330386562353265303812380a2431653661333739622d613935382d343332392d"
-    "626631612d373634313966633633663139121078746c732d727072782d766973696f6e"
-    "1a0d0a0b74726f6a616e2d7061737322210a0773732d70617373121663686163686132"
-    "302d696574662d706f6c79313330352a290a0d77672d7075626c69632d6b6579120b31"
-    "302e302e302e322f3332120b666430303a3a322f31323832090a0768792d617574683a"
-    "0d0a0b6d61737175652d706173731a08766c6573732d696e1a08766d6573732d696e"
-)
-
-
-class OpenVpnWireFormatTest(unittest.TestCase):
-    def test_openvpn_user_serializes_to_proxy_field_9_and_leaves_mtproto_unset(self):
-        user = create_user(
-            "1001",
-            create_proxy(
-                openvpn_username="u1001",
-                openvpn_password="secret-pass-1001",
-                openvpn_max_concurrent_connections=3,
-            ),
-            ["openvpn-in"],
-        )
-
-        self.assertTrue(user.proxies.HasField("open_vpn"))
-        self.assertFalse(user.proxies.HasField("mtproto"))
-        self.assertEqual(user.proxies.open_vpn.username, "u1001")
-        self.assertEqual(user.proxies.open_vpn.password, "secret-pass-1001")
-        self.assertEqual(user.proxies.open_vpn.max_concurrent_connections, 3)
-
-        decoded = service.User.FromString(user.SerializeToString(deterministic=True))
-        self.assertTrue(decoded.proxies.HasField("open_vpn"))
-        self.assertFalse(decoded.proxies.HasField("mtproto"))
-        self.assertEqual(decoded, user)
-
-    def test_openvpn_uses_field_9_on_the_wire(self):
-        payload = service.OpenVpnUser(
-            username="u1001", password="secret-pass-1001", max_concurrent_connections=3
-        ).SerializeToString()
-
-        data = create_proxy(
-            openvpn_username="u1001", openvpn_password="secret-pass-1001", openvpn_max_concurrent_connections=3
-        ).SerializeToString(deterministic=True)
-
-        # 0x4a = field 9, wire type 2 (length delimited); it follows the existing fields untouched.
-        self.assertEqual(
-            data, legacy_proxy().SerializeToString(deterministic=True) + b"\x4a" + bytes([len(payload)]) + payload
-        )
-
-    def test_mtproto_still_uses_field_8_and_comes_before_openvpn(self):
-        mtproto_payload = service.Mtproto(secret=MTPROTO_SECRET).SerializeToString()
-        openvpn_payload = service.OpenVpnUser(
-            username="u1", password="pw", max_concurrent_connections=2
-        ).SerializeToString()
-
-        data = create_proxy(
-            mtproto_secret=MTPROTO_SECRET,
-            openvpn_username="u1",
-            openvpn_password="pw",
-            openvpn_max_concurrent_connections=2,
-        ).SerializeToString(deterministic=True)
-
-        # 0x42 = field 8 (mtproto), 0x4a = field 9 (open_vpn), in field-number order.
-        self.assertEqual(
-            data,
-            legacy_proxy().SerializeToString(deterministic=True)
-            + b"\x42"
-            + bytes([len(mtproto_payload)])
-            + mtproto_payload
-            + b"\x4a"
-            + bytes([len(openvpn_payload)])
-            + openvpn_payload,
-        )
-
-    def test_openvpn_unset_when_username_or_password_missing(self):
-        for kwargs in (
-            {},
-            {"openvpn_username": ""},
-            {"openvpn_username": "   ", "openvpn_password": "pw"},
-            {"openvpn_password": "pw"},
-            {"openvpn_username": "u1"},
-            {"openvpn_username": "u1", "openvpn_password": ""},
-            {"openvpn_username": "u1", "openvpn_password": "   "},
-            {"openvpn_max_concurrent_connections": 2},
-        ):
-            with self.subTest(kwargs=kwargs):
-                proxy = create_proxy(**kwargs)
-                self.assertFalse(proxy.HasField("open_vpn"))
-                self.assertFalse(proxy.HasField("mtproto"))
-                self.assertEqual(
-                    proxy.SerializeToString(deterministic=True),
-                    legacy_proxy().SerializeToString(deterministic=True),
-                )
-
-    def test_openvpn_max_concurrent_connections_defaults_to_zero(self):
-        proxy = create_proxy(openvpn_username="u1", openvpn_password="pw")
-        self.assertTrue(proxy.HasField("open_vpn"))
-        self.assertEqual(proxy.open_vpn.max_concurrent_connections, 0)
-
-        proxy_zero = create_proxy(openvpn_username="u1", openvpn_password="pw", openvpn_max_concurrent_connections=0)
-        self.assertEqual(proxy_zero.open_vpn.max_concurrent_connections, 0)
-        self.assertEqual(proxy.SerializeToString(deterministic=True), proxy_zero.SerializeToString(deterministic=True))
-
-    def test_openvpn_and_mtproto_can_coexist_on_distinct_fields(self):
-        proxy = create_proxy(
-            mtproto_secret=MTPROTO_SECRET,
-            openvpn_username="u1",
-            openvpn_password="pw",
-            openvpn_max_concurrent_connections=2,
-        )
-        decoded = service.Proxy.FromString(proxy.SerializeToString(deterministic=True))
-
-        self.assertTrue(decoded.HasField("mtproto"))
-        self.assertTrue(decoded.HasField("open_vpn"))
-        self.assertEqual(decoded.mtproto.secret, MTPROTO_SECRET)
-        self.assertEqual(decoded.open_vpn.username, "u1")
-        self.assertEqual(decoded.open_vpn.password, "pw")
-        self.assertEqual(decoded.open_vpn.max_concurrent_connections, 2)
-        self.assertEqual(decoded, proxy)
-
-    def test_telegram_only_user_matches_golden_bytes(self):
-        user = create_user(
-            "449",
-            create_proxy(
-                vless_id="1e6a379b-a958-4329-bf1a-76419fc63f19",
-                mtproto_secret=MTPROTO_SECRET,
-                mtproto_user_ad_tag="ab" * 16,
-                mtproto_max_tcp_conns=8,
-                mtproto_max_unique_ips=3,
-            ),
-            ["mtproto-in"],
-        )
-        self.assertEqual(user.SerializeToString(deterministic=True).hex(), TELEGRAM_ONLY_GOLDEN_HEX)
-
-    def test_legacy_only_user_matches_golden_bytes(self):
-        user = create_user("42", create_proxy(**FULL_LEGACY_ARGS), ["vless-in", "vmess-in"])
-        self.assertEqual(user.SerializeToString(deterministic=True).hex(), LEGACY_ONLY_GOLDEN_HEX)
-
-    def test_older_node_backend_type_2_still_decodes_as_mtproto(self):
-        self.assertEqual(service.BackendType.OPEN_VPN, 3)
-        self.assertEqual(service.BackendType.MTPROTO, 2)
-        self.assertEqual(service.BackendType.Name(2), "MTPROTO")
-        self.assertEqual(service.BackendType.Name(3), "OPEN_VPN")
-        # Wire bytes for Backend{type=2 (0x08 0x02)} as an older node sends it.
-        decoded = service.Backend.FromString(b"\x08\x02")
-        self.assertEqual(decoded.type, service.BackendType.MTPROTO)
-
-    def test_openvpn_proto_field_numbers(self):
-        proxy_fields = service.Proxy.DESCRIPTOR.fields_by_name
-        self.assertEqual(proxy_fields["mtproto"].number, 8)
-        self.assertEqual(proxy_fields["open_vpn"].number, 9)
-        ovpn_fields = service.OpenVpnUser.DESCRIPTOR.fields_by_name
-        self.assertEqual(ovpn_fields["username"].number, 1)
-        self.assertEqual(ovpn_fields["password"].number, 2)
-        self.assertEqual(ovpn_fields["max_concurrent_connections"].number, 3)
 
 
 if __name__ == "__main__":

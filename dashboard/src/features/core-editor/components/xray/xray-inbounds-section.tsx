@@ -164,6 +164,8 @@ const INBOUND_TRANSPORT_PARITY_PLACEHOLDER: Readonly<Record<string, string>> = {
   authority: 'HTTP/2 :authority (optional)',
   method: 'GET or POST (WS / H2)',
   seed: 'KCP seed string',
+  cwndMultiplier: '1',
+  maxSendingWindow: '2097152',
   header: 'TCP HTTP obfuscation header JSON (per Xray)',
 }
 
@@ -870,17 +872,18 @@ function mergeTrojanInboundStreamFields(prev: Inbound, next: Inbound): Inbound {
 }
 
 function isDisallowedShadowsocksMethod(method: string): boolean {
-  return method.startsWith('x') || method === '2022-blake3-chacha20-poly1305'
+  return method === 'none' || method === 'plain' || method === '2022-blake3-chacha20-poly1305'
 }
 
+const DEFAULT_CLASSIC_SHADOWSOCKS_METHOD = 'chacha20-ietf-poly1305'
 const CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS = SHADOWSOCKS_ENCRYPTION_METHODS.filter(method => !isDisallowedShadowsocksMethod(method.value))
 
 function shadowsocksMethodFormValue(row: Inbound): string {
-  if (row.protocol !== 'shadowsocks') return CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value
+  if (row.protocol !== 'shadowsocks') return DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
   const m = 'method' in row ? row.method : undefined
-  if (m === undefined || String(m).trim() === '') return CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value
+  if (m === undefined || String(m).trim() === '') return DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
   const method = String(m)
-  return isDisallowedShadowsocksMethod(method) ? CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value : method
+  return isDisallowedShadowsocksMethod(method) ? DEFAULT_CLASSIC_SHADOWSOCKS_METHOD : method
 }
 
 function shadowsocksPasswordFormValue(row: Inbound): string {
@@ -932,6 +935,11 @@ function mergeStreamAdvancedAcrossRebuild(prev: Inbound, next: Inbound): Inbound
   const streamAdvanced = (prev as { streamAdvanced?: unknown }).streamAdvanced
   if (!streamAdvanced || typeof streamAdvanced !== 'object' || Array.isArray(streamAdvanced)) return next
   return { ...next, streamAdvanced } as Inbound
+}
+
+export function mergeSniffingAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
+  if (!('sniffing' in prev) || !prev.sniffing) return next
+  return { ...next, sniffing: prev.sniffing } as Inbound
 }
 
 function mergeClientsAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
@@ -1046,7 +1054,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
       encryption: 'none',
       decryption: '',
       vlessFlow: '',
-      shadowsocksMethod: CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value,
+      shadowsocksMethod: DEFAULT_CLASSIC_SHADOWSOCKS_METHOD,
       shadowsocksPassword: '',
       shadowsocksNetwork: 'tcp,udp',
       transport: 'tcp',
@@ -1824,6 +1832,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
         }
         rebuilt = mergeSecurityAcrossRebuild(nextInbound, rebuilt)
         rebuilt = mergeStreamAdvancedAcrossRebuild(nextInbound, rebuilt)
+        rebuilt = mergeSniffingAcrossRebuild(nextInbound, rebuilt)
         rebuilt = mergeClientsAcrossRebuild(nextInbound, rebuilt)
         nextInbound = rebuilt
       }
@@ -2992,6 +3001,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                             }
                             next = mergeSecurityAcrossRebuild(inbound, next)
                             next = mergeStreamAdvancedAcrossRebuild(inbound, next)
+                            next = mergeSniffingAcrossRebuild(inbound, next)
                             next = mergeClientsAcrossRebuild(inbound, next)
                             replaceEffectiveInbound(next)
                             if ('transport' in next && next.transport) form.setValue('transport', next.transport.type)
@@ -3912,6 +3922,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                           }
                           next = mergeTransportAcrossRebuild(inbound, next)
                           next = mergeStreamAdvancedAcrossRebuild(inbound, next)
+                          next = mergeSniffingAcrossRebuild(inbound, next)
                           next = mergeClientsAcrossRebuild(inbound, next)
 
                           // Clear REALITY security defaults to avoid auto-population
@@ -4834,6 +4845,15 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                       )}
                     />
 
+                    <label className="space-y-2 text-sm">
+                      Wintun GUID
+                      <Input
+                        dir="ltr"
+                        value={inbound.guid ?? ''}
+                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                        onChange={e => patchInbound({ guid: e.target.value.trim() || undefined } as Partial<Inbound>)}
+                      />
+                    </label>
                     <FormField
                       control={form.control}
                       name="tunMtu"

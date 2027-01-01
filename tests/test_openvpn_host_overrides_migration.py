@@ -64,8 +64,8 @@ def _offline_statements(url: str) -> list[str]:
 def test_the_revision_is_linear_on_top_of_the_previous_single_head():
     script = ScriptDirectory.from_config(_alembic_config())
 
-    assert script.get_heads() == [DROP_REVISION]
     assert script.get_revision(DROP_REVISION).down_revision == PREVIOUS_HEAD
+    assert len(script.get_heads()) == 1
 
 
 @pytest.mark.parametrize("url", ["mysql+pymysql://", "mysql+asyncmy://", "postgresql+psycopg://", "sqlite://"])
@@ -134,7 +134,7 @@ def _exercise(engine: sa.Engine) -> None:
     assert _query(engine, sa.text("SELECT version_num FROM alembic_version")) == [(PREVIOUS_HEAD,)]
     assert COLUMN in _columns(engine) and NEW_COLUMN not in _columns(engine)
 
-    _run(engine, "upgrade", "head")
+    _run(engine, "upgrade", DROP_REVISION)
 
     assert _query(engine, sa.text("SELECT version_num FROM alembic_version")) == [(DROP_REVISION,)]
     assert COLUMN not in _columns(engine) and _columns(engine).count(NEW_COLUMN) == 1
@@ -147,7 +147,7 @@ def _exercise(engine: sa.Engine) -> None:
     assert _columns(engine).count(COLUMN) == 1 and NEW_COLUMN not in _columns(engine)
     assert _query(engine, sa.text("SELECT id, remark, address, port FROM hosts ORDER BY id")) == HOSTS_BEFORE
 
-    _run(engine, "upgrade", "head")
+    _run(engine, "upgrade", DROP_REVISION)
 
     assert COLUMN not in _columns(engine) and _columns(engine).count(NEW_COLUMN) == 1
     assert _query(engine, sa.text("SELECT id, remark, address, port FROM hosts ORDER BY id")) == HOSTS_BEFORE

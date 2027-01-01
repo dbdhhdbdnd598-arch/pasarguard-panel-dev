@@ -40,7 +40,6 @@ import {
   LayoutTemplate,
   LifeBuoy,
   ListTodo,
-  Lock,
   Logs,
   Network,
   Palette,
@@ -321,11 +320,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         title: 'bulk.dataLimit',
                         url: '/bulk/data',
                         icon: ArrowUpDown,
-                      },
-                      {
-                        title: 'bulk.proxySettings',
-                        url: '/bulk/proxy',
-                        icon: Lock,
                       },
                     ]
                   : []),

@@ -11,7 +11,30 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import dumps_compact
+from .base import SHADOWSOCKS_IETF_METHODS, dumps_compact
+
+_RATE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmgt]?)(b?)", re.IGNORECASE)
+_MBPS_PER_UNIT = {"k": 0.001, "m": 1, "g": 1000, "t": 1_000_000}
+
+
+def _rate_to_mbps(rate: str | float | None) -> int | None:
+    """Convert an Xray rate such as `60 mbps` or `1g` to the whole Mbps that sing-box takes; None for no limit."""
+    if not (match := _RATE.search(str(rate))):
+        return None
+    value, unit = float(match[1]), match[2].lower()
+    if unit:
+        value *= _MBPS_PER_UNIT[unit]
+    elif match[3] or value >= 65535:
+        # Xray reads a number without a unit as bits per second and refuses small ones, so a small one is meant as Mbps.
+        value /= 1_000_000
+    return round(min(max(value, 1), 2**31 - 1)) if value else None
+
+
+def _port_ranges(ports: str | int | list) -> list[str]:
+    """Convert `443,20000-20010` to sing-box port ranges, which use a colon and have no form for a single port."""
+    entries = ports if isinstance(ports, list) else str(ports).split(",")
+    ranges = [str(entry).strip().replace("-", ":") for entry in entries]
+    return [item if ":" in item else f"{item}:{item}" for item in ranges if item]
 
 
 class SingBoxConfiguration(BaseSubscription):
@@ -51,12 +74,6 @@ class SingBoxConfiguration(BaseSubscription):
             "wireguard": self._build_wireguard,
         }
 
-        # Xray accepts short chacha names; sing-box knows only the -ietf- ones
-        self.shadowsocks_methods = {
-            "chacha20-poly1305": "chacha20-ietf-poly1305",
-            "xchacha20-poly1305": "xchacha20-ietf-poly1305",
-        }
-
     def add_outbound(self, outbound_data):
         self.config["outbounds"].append(outbound_data)
 
@@ -93,6 +110,25 @@ class SingBoxConfiguration(BaseSubscription):
         for outbound in self.config["outbounds"]:
             if outbound.get("type") == "selector":
                 outbound["outbounds"] = selector_tags
+
+        self._set_domain_resolver()
+
+    def _set_domain_resolver(self):
+        """Name the DNS server that resolves the domains of the servers and of direct connections.
+
+        With several DNS servers, sing-box 1.14 refuses to start without it.
+        """
+        # Older configurations describe DNS servers without a type, and do not know the option.
+        dns = self.config.get("dns") or {}
+        servers = [s for s in dns.get("servers") or [] if s.get("type") and s.get("tag")]
+        route = self.config.get("route") or {}
+        if len(servers) < 2 or route.get("default_domain_resolver"):
+            return
+        # A server with a detour would need the proxy to find the proxy.
+        direct = [s for s in servers if not s.get("detour") and s["type"] != "fakeip"]
+        if direct:
+            resolver = next((s for s in direct if s["type"] == "local"), direct[0])
+            self.config["route"] = {**route, "default_domain_resolver": resolver["tag"]}
 
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
         """Add outbound using registry pattern"""
@@ -231,10 +267,11 @@ class SingBoxConfiguration(BaseSubscription):
             "server_name": tls_config.sni
             if isinstance(tls_config.sni, str)
             else (tls_config.sni[0] if tls_config.sni else None),
-            "insecure": tls_config.allowinsecure,
-            "certificate_public_key_sha256": [tls_config.pinned_peer_cert_sha256]
-            if tls_config.pinned_peer_cert_sha256
-            else None,
+            # sing-box pins public keys only. Without the key of a pinned certificate it has to check
+            # the certificate itself, so that a pin never ends in an unchecked connection.
+            "insecure": tls_config.allowinsecure
+            and bool(tls_config.pinned_public_key_sha256 or not tls_config.pinned_peer_cert_sha256),
+            "certificate_public_key_sha256": tls_config.pinned_public_key_sha256,
             "utls": {
                 "enabled": bool(fingerprint) or tls_config.tls == "reality",
                 "fingerprint": fingerprint,
@@ -320,20 +357,14 @@ class SingBoxConfiguration(BaseSubscription):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks outbound"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            getattr(inbound, "password", None),
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         config = {
             "type": "shadowsocks",
             "tag": remark,
             "server": address,
             "server_port": self._select_port(inbound.port),
-            "method": self.shadowsocks_methods.get(method, method),
+            "method": SHADOWSOCKS_IETF_METHODS.get(method, method),
             "password": password,
         }
 
@@ -345,8 +376,6 @@ class SingBoxConfiguration(BaseSubscription):
 
     def _build_hysteria(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Hysteria outbound"""
-        pattern = r"(\d+(?:\.\d+)?)"
-
         config = {
             "type": "hysteria2",
             "tag": remark,
@@ -363,10 +392,11 @@ class SingBoxConfiguration(BaseSubscription):
         udp_hop = quic_params.get("udpHop") or {}
         hop_ports = udp_hop.get("ports")
         if hop_ports:
-            config["server_ports"] = [hop_ports] if isinstance(hop_ports, str) else hop_ports
+            config["server_ports"] = _port_ranges(hop_ports)
         hop_iv = udp_hop.get("hopInterval") or udp_hop.get("interval")
         if hop_iv:
-            hop_iv = str(hop_iv).rstrip("s")
+            # sing-box takes one duration: use the lower bound of a range, like Clash
+            hop_iv = str(hop_iv).partition("-")[0].strip().removesuffix("s").strip()
             config["hop_interval"] = f"{hop_iv}s"
         hop_max = udp_hop.get("hopIntervalMax") or udp_hop.get("hop_interval_max")
         if hop_max:
@@ -376,10 +406,8 @@ class SingBoxConfiguration(BaseSubscription):
         if bbr_profile:
             config["bbr_profile"] = bbr_profile
         config["brutal_debug"] = quic_params.get("debug", False)
-        up = re.search(pattern, str(quic_params.get("brutalUp")))
-        down = re.search(pattern, str(quic_params.get("brutalDown")))
-        config["up_mbps"] = up.group(1) if up else None
-        config["down_mbps"] = down.group(1) if down else None
+        config["up_mbps"] = _rate_to_mbps(quic_params.get("brutalUp"))
+        config["down_mbps"] = _rate_to_mbps(quic_params.get("brutalDown"))
 
         # Add TLS
         if inbound.tls_config.tls in ("tls", "reality"):

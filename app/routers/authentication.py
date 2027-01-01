@@ -1,6 +1,6 @@
 import hmac
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from aiogram.utils.web_app import WebAppInitData, safe_parse_webapp_init_data
@@ -24,10 +24,13 @@ from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePerm
 from app.models.api_key import APIKeyResponse
 from app.models.settings import Telegram
 from app.notification import remove_api_key as notify_delete_api_key
+from app.operation.api_key_usage_buffer import record_api_key_usage
 from app.operation.permissions import PermissionDenied, enforce_permission, intersect_permissions, is_scope_all
 from app.settings import telegram_settings
 from app.utils.jwt import get_admin_payload, get_admin_token_binding, get_secret_key
 from config import auth_settings, runtime_settings
+
+MINI_APP_LOGIN_MAX_AGE = timedelta(hours=24)
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/admin/token", auto_error=False)
 
@@ -160,10 +163,15 @@ async def get_admin_from_api_key(
     else:
         if not db_key.is_usable:
             return
-        new_count = await increment_api_key_usage(db, db_key.id)
-        if new_count is None:
-            # The key hit its max_requests limit concurrently; treat as exhausted.
-            return
+        new_count = 0
+        if db_key.max_requests is None:
+            # Without a limit the counter is only a statistic, so requests do not queue on the key's row for it.
+            record_api_key_usage(db_key.id, db_key.key_hash)
+        else:
+            new_count = await increment_api_key_usage(db, db_key.id)
+            if new_count is None:
+                # The key hit its max_requests limit concurrently; treat as exhausted.
+                return
         reached_limit = db_key.max_requests is not None and db_key.max_requests > 0 and new_count >= db_key.max_requests
         if stream is not None:
             stream.key_id = db_key.id
@@ -446,6 +454,14 @@ async def validate_mini_app_admin(db: AsyncSession, token: str) -> AdminValidati
     try:
         data: WebAppInitData = safe_parse_webapp_init_data(token=settings.token, init_data=token)
     except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Whoever has initData can log in with it, so it must not work forever. Telegram signs auth_date with the rest.
+    if datetime.now(UTC) - data.auth_date > MINI_APP_LOGIN_MAX_AGE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="invalid token",

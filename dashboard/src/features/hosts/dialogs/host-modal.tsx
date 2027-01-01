@@ -15,13 +15,14 @@ import { CustomVariablesPopover, VariablesList, VariablesPopover } from '@/compo
 import useDirDetection from '@/hooks/use-dir-detection'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
-import { ClientTemplateType, type InboundSummary, UserStatus, getGetHostsQueryKey, getHosts, useGetClientTemplatesSimple } from '@/service/api'
+import { type BaseHost, ClientTemplateType, type InboundSummary, UserStatus, getGetHostsQueryKey, getHosts, useGetClientTemplatesSimple } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
 import { useQuery } from '@tanstack/react-query'
 import { Cable, ChevronsLeftRightEllipsis, Pencil, GlobeLock, Info, Loader2, Lock, Network, Plus, Route, Trash2, X, ListTodo } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import HostInvalidSettings from '@/features/hosts/components/host-invalid-settings'
 import { hostFormDefaultValues, type HostFormValues } from '@/features/hosts/forms/host-form'
 import { LoaderButton } from '@/components/ui/loader-button'
 import { XrayStreamFinalmaskFields } from '@/features/core-editor/components/shared/xray-stream-finalmask-editor'
@@ -104,6 +105,8 @@ interface HostModalProps {
   onOpenChange: (open: boolean) => void
   onSubmit: (data: HostFormValues) => Promise<{ status: number }>
   editingHost?: boolean
+  /** The edited host as the API returned it. */
+  storedHost?: BaseHost | null
   form: UseFormReturn<HostFormValues>
   inboundDetails?: InboundSummary[]
   isLoadingInbounds?: boolean
@@ -188,7 +191,7 @@ const ArrayInput = memo<ArrayInputProps>(({ field, placeholder, label, infoConte
 
 ArrayInput.displayName = 'ArrayInput'
 
-const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSubmit, editingHost, form, inboundDetails, isLoadingInbounds = false }) => {
+const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSubmit, editingHost, storedHost, form, inboundDetails, isLoadingInbounds = false }) => {
   const [openSection, setOpenSection] = useState<string | undefined>(undefined)
   const [wireguardOpenSection, setWireguardOpenSection] = useState<string | undefined>(undefined)
   const [isTransportOpen, setIsTransportOpen] = useState(false)
@@ -650,6 +653,7 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
             <span>{editingHost ? t('editHost.title') : t('hostsDialog.addHost')}</span>
           </DialogTitle>
           <DialogDescription className="sr-only">Modify the host settings below</DialogDescription>
+          <HostInvalidSettings host={storedHost} editing />
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
@@ -2629,47 +2633,23 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                                 )}
                               />
 
-                              <FormField
-                                control={form.control}
-                                name="transport_settings.kcp_settings.congestion"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('hostsDialog.kcp.congestion')}</FormLabel>
-                                    <FormControl>
-                                      <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-
-                              <FormField
-                                control={form.control}
-                                name="transport_settings.kcp_settings.read_buffer_size"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('hostsDialog.kcp.readBufferSize')}</FormLabel>
-                                    <FormControl>
-                                      <Input type="number" {...field} onChange={e => field.onChange(e.target.value ? Number(e.target.value) : 0)} value={field.value} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-
-                              <FormField
-                                control={form.control}
-                                name="transport_settings.kcp_settings.write_buffer_size"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('hostsDialog.kcp.writeBufferSize')}</FormLabel>
-                                    <FormControl>
-                                      <Input type="number" {...field} onChange={e => field.onChange(e.target.value ? Number(e.target.value) : 0)} value={field.value} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
+                              {(['cwnd_multiplier', 'max_sending_window'] as const).map(key => (
+                                <FormField
+                                  key={key}
+                                  control={form.control}
+                                  name={`transport_settings.kcp_settings.${key}`}
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>{t(key === 'cwnd_multiplier' ? 'hostsDialog.kcp.cwndMultiplier' : 'hostsDialog.kcp.maxSendingWindow')}</FormLabel>
+                                      <FormControl>
+                                        <Input {...field} type="number" min={1} max={4294967295} placeholder={key === 'cwnd_multiplier' ? '1' : '2097152'}
+                                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))} value={field.value ?? ''} />
+                                      </FormControl>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              ))}
                             </div>
                           </TabsContent>
 
@@ -3143,34 +3123,29 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                               />
                               {form.watch('mux_settings.xray.enabled') === true ? (
                                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                  <FormField
-                                    control={form.control}
-                                    name="mux_settings.xray.concurrency"
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>{t('hostsDialog.concurrency')}</FormLabel>
-                                        <FormControl>
-                                          <Input type="number" {...field} value={field.value ?? ''} onChange={e => field.onChange(e.target.value ? parseInt(e.target.value) : null)} />
-                                        </FormControl>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-
-                                  <FormField
-                                    control={form.control}
-                                    name="mux_settings.xray.xudp_concurrency"
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>{t('hostsDialog.xudpConcurrency')}</FormLabel>
-                                        <FormControl>
-                                          <Input type="number" {...field} value={field.value ?? ''} onChange={e => field.onChange(e.target.value ? parseInt(e.target.value) : null)} />
-                                        </FormControl>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-
+                                  {(['maxInnerConns', 'xudpMaxInnerConns', 'maxReuseTimes', 'xudpMaxReuseTimes'] as const).map(key => (
+                                    <FormField
+                                      key={key}
+                                      control={form.control}
+                                      name={`mux_settings.xray.${key}`}
+                                      render={({ field }) => (
+                                        <FormItem>
+                                          <FormLabel>{t('hostsDialog.' + key, { defaultValue: key })}</FormLabel>
+                                          <FormControl>
+                                            <Input
+                                              type="number"
+                                              {...field}
+                                              min={0}
+                                              placeholder={key.endsWith('Conns') ? (key === 'maxInnerConns' ? '128' : '0') : '1024'}
+                                              value={field.value ?? ''}
+                                              onChange={e => field.onChange(e.target.value === '' ? null : Number(e.target.value))}
+                                            />
+                                          </FormControl>
+                                          <FormMessage />
+                                        </FormItem>
+                                      )}
+                                    />
+                                  ))}
                                   <FormField
                                     control={form.control}
                                     name="mux_settings.xray.xudp_proxy_443"

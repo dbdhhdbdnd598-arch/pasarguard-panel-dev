@@ -6,11 +6,25 @@ from enum import Enum
 from typing import Literal
 
 import bcrypt
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from app.db.models import AdminStatus
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleHWIDSettings, RoleLimits, RolePermissions
-from app.models.settings import CustomVariable, validate_custom_variables
+from app.models.settings import (
+    SETTINGS_INPUT_CONTEXT,
+    CustomVariable,
+    validate_custom_variables,
+    validate_no_oversized_format_spec,
+)
 from app.models.stats import Period
 from app.utils.helpers import has_markup_unsafe_chars
 
@@ -191,12 +205,23 @@ class AdminModify(BaseModel):
     def validate_admin_custom_variables(cls, value: list[CustomVariable] | None) -> list[CustomVariable] | None:
         if value is None:
             return value
+        # CustomVariable is strict only with the settings input context; AdminModify is input only.
+        for variable in value:
+            try:
+                CustomVariable.model_validate(variable.model_dump(), context=SETTINGS_INPUT_CONTEXT)
+            except ValidationError as exc:
+                raise ValueError(exc.errors()[0]["msg"].removeprefix("Value error, ")) from None
         return validate_custom_variables(value)
 
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str | None):
         return PasswordValidator.validate_password(value)
+
+    @field_validator("profile_title")
+    @classmethod
+    def validate_profile_title(cls, value: str | None):
+        return validate_no_oversized_format_spec(value)
 
     @field_validator("sub_domain")
     @classmethod
@@ -343,11 +368,46 @@ class BulkAdminSelection(BaseModel):
         return ListValidator.not_null_list(list(v), "admin")
 
 
+class AdminUsersAction(str, Enum):
+    """What happens to the users of an admin that is being deleted."""
+
+    keep = "keep"  # users stay as they are, without an owner (the behavior before this option existed)
+    transfer = "transfer"  # users move to another admin, with their traffic
+    delete = "delete"  # users are deleted
+
+
+class AdminRemovalOptions(BaseModel):
+    """How to handle the users of the admins being deleted."""
+
+    users_action: AdminUsersAction = Field(default=AdminUsersAction.keep)
+    transfer_to: int | None = Field(
+        default=None, description="ID of the admin that receives the users; required when users_action is transfer."
+    )
+    disable_users: bool = Field(
+        default=False, description="Also disable the active and on_hold users that move; only with transfer."
+    )
+
+    @model_validator(mode="after")
+    def validate_transfer_options(self):
+        if self.users_action == AdminUsersAction.transfer:
+            if self.transfer_to is None:
+                raise ValueError("transfer_to is required when users_action is transfer")
+        elif self.transfer_to is not None or self.disable_users:
+            raise ValueError("transfer_to and disable_users are only allowed when users_action is transfer")
+        return self
+
+
+class BulkAdminRemove(BulkAdminSelection, AdminRemovalOptions):
+    """Model for bulk admin deletion, with what to do with their users."""
+
+
 class RemoveAdminsResponse(BaseModel):
     """Response model for bulk admin deletion"""
 
     admins: list[str]
     count: int
+    users_action: AdminUsersAction = AdminUsersAction.keep
+    users_count: int = Field(default=0, description="Number of users the users_action was applied to.")
 
 
 class BulkAdminsActionResponse(BaseModel):

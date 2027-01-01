@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import heapq
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from sqlalchemy import and_, delete, false, insert, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.xray import xray_wireguard_allocatable_addresses
 from app.db.models import (
@@ -240,14 +242,32 @@ def _usable_capacity(ns: WgNamespace) -> int:
     return max(0, last_host - 1 - in_range_reserved)
 
 
-def _take_offset(ns: WgNamespace, row: WireGuardSubnet) -> int:
-    """Pop the lowest valid free offset, or advance the high-water mark. Mutates the row."""
-    free = list(row.free_offsets or [])
-    valid = [offset for offset in free if offset_valid(ns, offset)]
-    if valid:
-        offset = min(valid)
+def _take_offset(
+    ns: WgNamespace,
+    row: WireGuardSubnet,
+    valid_heaps: dict[str, tuple[list, list[int]]] | None = None,
+) -> int:
+    """Pop the lowest valid free offset, or advance the high-water mark. Mutates the row.
+
+    A batch passes one valid_heaps dict for all its takes: it keeps a min-heap of the valid free
+    offsets, so each take does not rescan the whole free-list. The heap belongs to the exact
+    free_offsets list object it was built from; any other write replaces that list (they all
+    assign a new one), and the heap is then rebuilt.
+    """
+    free = row.free_offsets or []
+    cached = valid_heaps.get(ns.key) if valid_heaps is not None else None
+    if cached is not None and cached[0] is free:
+        heap = cached[1]
+    else:
+        heap = [offset for offset in free if offset_valid(ns, offset)]
+        heapq.heapify(heap)
+    if heap:
+        offset = heapq.heappop(heap)
+        free = list(free)
         free.remove(offset)
         row.free_offsets = free
+        if valid_heaps is not None:
+            valid_heaps[ns.key] = (free, heap)
         return offset
     offset = row.next_offset
     while offset in ns.reserved:
@@ -498,11 +518,67 @@ async def _lock_subnet_rows(db: AsyncSession, keys: Iterable[str]) -> dict[str, 
 # --- sync (the single trigger) ----------------------------------------------
 
 
+async def begin_users_allocation(db: AsyncSession) -> None:
+    """
+    End the current transaction and lock every subnet row in a new one.
+
+    Call this before the groups are changed and their members are loaded. Every writer locks the subnet rows first, and
+    no address can be allocated or released until the commit. The new transaction matters on MySQL and MariaDB, where
+    plain reads keep showing the rows as they were at the first one.
+    Pending changes are committed.
+    """
+    await db.commit()
+    await lock_all_subnets(db)
+    # SQLite has no row locks: this insert is what keeps the other writers out there
+    await ensure_wireguard_subnet_pools(db)
+
+
+async def lock_group_subnets(db: AsyncSession, groups: Iterable[Group]) -> set[str]:
+    """
+    Lock every subnet row and return the inbound tags the groups give access to now.
+
+    The groups were loaded earlier and may have been changed since. Call this before users are added to them: on MySQL
+    the new rows also lock the groups, and every writer locks those after the subnet rows.
+    """
+    group_ids = [group.id for group in groups or []]
+    if not group_ids:
+        return set()
+    await lock_all_subnets(db)
+    stmt = (
+        select(ProxyInbound.tag)
+        .join(inbounds_groups_association, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
+        .join(Group, Group.id == inbounds_groups_association.c.group_id)
+        .where(Group.id.in_(group_ids), Group.is_disabled.is_(False))
+    )
+    if db.get_bind().dialect.name == "mysql":
+        # A plain read shows the groups as they were when the transaction began
+        stmt = stmt.with_for_update(read=True)
+    return set((await db.execute(stmt)).scalars())
+
+
+async def _lock_stored_proxy_settings(db: AsyncSession, users: list[User]) -> None:
+    """Lock the users in id order and replace their loaded proxy settings with the stored ones."""
+    users_by_id = {user.id: user for user in users}
+    user_ids = sorted(users_by_id)
+    for start in range(0, len(user_ids), RECONCILE_USER_CHUNK):
+        stmt = (
+            select(User.id, User.proxy_settings)
+            .where(User.id.in_(user_ids[start : start + RECONCILE_USER_CHUNK]))
+            .order_by(User.id)
+            .with_for_update(key_share=True)
+            # MySQL reads the whole table when the ids are most of it, and that locks every user
+            .with_hint(User, "FORCE INDEX (PRIMARY)", "mysql")
+        )
+        for user_id, proxy_settings in (await db.execute(stmt)).all():
+            set_committed_value(users_by_id[user_id], "proxy_settings", proxy_settings)
+
+
 async def sync_users_allocations(
     db: AsyncSession,
     users: list[User],
     *,
     tags_by_user: dict[int, set[str]] | None = None,
+    reload_settings: bool = False,
 ) -> list[User]:
     """Reconcile each user's wireguard peer_ips and keys with their current group access.
 
@@ -510,6 +586,10 @@ async def sync_users_allocations(
     subnets the user can no longer reach, and fills missing WG keys. All pool updates and
     user updates happen in the caller's transaction. Flushes; the caller commits.
     Returns the users that changed.
+
+    `reload_settings` is for users that others can change after they were loaded, for example by a revoke: the ones that
+    may be written are locked and their stored proxy settings are used. The caller must hold the subnet rows
+    (`begin_users_allocation`) and have no pending change to the proxy settings.
     """
     if not users:
         return []
@@ -520,6 +600,11 @@ async def sync_users_allocations(
     targets_by_user = {
         user.id: {ns.key for ns in namespaces.values() if ns.tags & tags_by_user.get(user.id, set())} for user in users
     }
+    if reload_settings:
+        await _lock_stored_proxy_settings(
+            db, [user for user in users if targets_by_user[user.id] or _user_peer_ips(user.proxy_settings)]
+        )
+
     candidate_keys = {
         candidate
         for user in users
@@ -547,6 +632,7 @@ async def sync_users_allocations(
     rows = await _lock_subnet_rows(db, touched_keys)
 
     changed: list[User] = []
+    valid_heaps: dict[str, tuple[list, list[int]]] = {}
     for user in users:
         targets = targets_by_user[user.id]
         old_ips = _user_peer_ips(user.proxy_settings)
@@ -566,7 +652,7 @@ async def sync_users_allocations(
                 _give_back(rows[ns.key], [offset])
 
         for key in sorted(targets - set(kept)):
-            kept[key] = _take_offset(namespaces[key], rows[key])
+            kept[key] = _take_offset(namespaces[key], rows[key], valid_heaps)
 
         new_ips = sorted(
             (render_peer_ip(namespaces[key].subnet, offset) for key, offset in kept.items()),
@@ -635,12 +721,15 @@ async def release_users_allocations(db: AsyncSession, users: list[User]) -> None
     await _release_proxy_settings(db, [user.proxy_settings for user in users])
 
 
-async def release_allocations_by_user_ids(db: AsyncSession, user_ids: list[int]) -> None:
-    """Same as release_users_allocations for delete paths that only hold user ids."""
-    if not user_ids:
-        return
-    settings_list = (await db.execute(select(User.proxy_settings).where(User.id.in_(user_ids)))).scalars().all()
-    await _release_proxy_settings(db, settings_list)
+async def lock_all_subnets(db: AsyncSession) -> None:
+    """Lock every subnet row, for callers that find out which users they delete only by locking them. As with
+    ``lock_users_subnets``, take this before any user row."""
+    await db.execute(select(WireGuardSubnet.network).order_by(WireGuardSubnet.network).with_for_update())
+
+
+async def release_allocations(db: AsyncSession, settings_list: Iterable[dict | None]) -> None:
+    """Same as release_users_allocations for delete paths that only hold the users' proxy settings."""
+    await _release_proxy_settings(db, list(settings_list))
 
 
 # --- full rebuild (core lifecycle & repair) ---------------------------------

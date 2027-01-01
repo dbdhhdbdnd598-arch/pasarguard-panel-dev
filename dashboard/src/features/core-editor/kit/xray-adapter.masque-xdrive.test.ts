@@ -33,7 +33,6 @@ const MASQUE_IN = {
     masqueSettings: { path: '/masque', host: 'example.com', headers: { 'X-A': 'b' } },
   },
 }
-// "Google Drive" is the name Xray v26.9.30 to v26.10.10 knows; XDRIVE_OUT uses the v26.10.17 spelling "google-drive".
 const XDRIVE_IN = {
   tag: 'VLESS XDRIVE',
   listen: '0.0.0.0',
@@ -43,7 +42,7 @@ const XDRIVE_IN = {
   streamSettings: {
     method: 'xdrive',
     security: 'none',
-    xdriveSettings: { service: 'Google Drive', remoteFolder: 'xd', secrets: ['a', 'b', 'c'], segmentBytes: 1048576, pollIntervalMs: 300 },
+    xdriveSettings: { service: 'google-drive', remoteFolder: 'xd', secrets: ['a', 'b', 'c'], segmentBytes: 1048576, pollIntervalMs: 300 },
   },
 }
 const XMUX = { maxConcurrency: '16-32' }
@@ -68,15 +67,12 @@ const XDRIVE_OUT = {
     tlsSettings: { serverName: 'www.googleapis.com' },
     xdriveSettings: { service: 'google-drive', remoteFolder: 'xd-out', secrets: ['id', 'secret', 'token'] },
   },
-  mux: { enabled: true },
 }
-// Xray v26.10.17 accepts mux on MASQUE outbounds (v26.10.10 and older refuse it), so the editor keeps it.
 const MUX_OUT = {
   protocol: 'masque',
   tag: 'MQ-MUX',
   settings: { address: 'mq.example.com', port: 443 },
   streamSettings: { network: 'masque', security: 'tls', tlsSettings: { serverName: 'mq.example.com' }, masqueSettings: { user: 'alice', pass: 'secret' } },
-  mux: { enabled: true, concurrency: 8 },
 }
 const DIRECT = { protocol: 'freedom', tag: 'DIRECT' }
 const raw = { log: { loglevel: 'warning' }, inbounds: [MASQUE_IN, XDRIVE_IN], outbounds: [DIRECT, WARP_OUT, XDRIVE_OUT, MUX_OUT] }
@@ -110,14 +106,14 @@ test('imported MASQUE and XDrive configs pass persist validation', () => {
   assert.equal(validateProfileForPersist(imported()).ok, true)
 })
 
-test('both Google Drive spellings round trip unchanged and stay through edits', () => {
+test('legacy Google Drive spelling upgrades on import and stays canonical through edits', () => {
   for (const [inService, outService] of [
     ['Google Drive', 'google-drive'],
     ['google-drive', 'Google Drive'],
   ]) {
     const source = withXdriveSettings({ service: inService }, { service: outService })
     const profile = imported(source)
-    assert.equal(JSON.stringify(profileToPersistedConfig(profile)), JSON.stringify(source))
+    assert.equal(JSON.stringify(profileToPersistedConfig(profile)), JSON.stringify(raw))
     assert.equal(validateProfileForPersist(profile).ok, true)
 
     const ib = inboundModel(profile, 1)
@@ -129,8 +125,8 @@ test('both Google Drive spellings round trip unchanged and stay through edits', 
     })
     const inStream = record(compiledInbounds(edited)[1].streamSettings)
     const outStream = record(compiledOutbounds(edited)[2].streamSettings)
-    assert.deepEqual(inStream.xdriveSettings, { ...XDRIVE_IN.streamSettings.xdriveSettings, service: inService, remoteFolder: 'xd-2' })
-    assert.deepEqual(outStream.xdriveSettings, { ...XDRIVE_OUT.streamSettings.xdriveSettings, service: outService, remoteFolder: 'xd-out-2' })
+    assert.deepEqual(inStream.xdriveSettings, { ...XDRIVE_IN.streamSettings.xdriveSettings, service: 'google-drive', remoteFolder: 'xd-2' })
+    assert.deepEqual(outStream.xdriveSettings, { ...XDRIVE_OUT.streamSettings.xdriveSettings, service: 'google-drive', remoteFolder: 'xd-out-2' })
   }
 })
 
@@ -193,8 +189,8 @@ test('a removed MASQUE xmux key stays removed', () => {
   assert.deepEqual(compiled, { ...WARP_OUT, streamSettings: { ...WARP_OUT.streamSettings, masqueSettings: { warp: WARP_OUT.streamSettings.masqueSettings.warp } } })
 })
 
-test('a MASQUE outbound keeps its mux through an edit', () => {
-  const profile = imported()
+test('a MASQUE outbound drops obsolete mux through an edit', () => {
+  const profile = imported({ ...raw, outbounds: [...raw.outbounds.slice(0, 3), { ...MUX_OUT, mux: { enabled: true } }] })
   const ob = outboundModel(profile, 3)
   const compiled = compiledOutbounds(editOut(profile, 3, { ...ob, settings: { ...record(ob.settings), port: 8443 } }))[3]
   assert.deepEqual(compiled, { ...MUX_OUT, settings: { ...MUX_OUT.settings, port: 8443 } })
@@ -266,4 +262,18 @@ test('new MASQUE inbound and outbound from the editor compile and pass persist v
     streamSettings: { network: 'masque', security: 'tls', masqueSettings: { user: 'alice', pass: 'secret' } },
   })
   assert.equal(validateProfileForPersist(next).ok, true)
+})
+
+test('database settings survive editing and switching services drops credentials', () => {
+  const db = { service: 'db', endpoint: 'postgres://example.org/database/objects', secrets: ['user', 'pass'], db: { autoCreateTable: false, maxIdleConns: 0 } }
+  const input = { ...raw, inbounds: [{ ...XDRIVE_IN, streamSettings: { ...XDRIVE_IN.streamSettings, xdriveSettings: db } }] }
+  const profile = imported(input)
+  const ib = inboundModel(profile, 0)
+  const edited = editIn(profile, 0, { ...ib, port: 1443 })
+  assert.equal(validateProfileForPersist(edited).ok, true)
+  assert.deepEqual(record(compiledInbounds(edited)[0].streamSettings).xdriveSettings, db)
+  const switched = applyXdriveService(record(ib.transport), 's3')
+  assert.deepEqual(switched.secrets, ['', ''])
+  assert.equal(switched.db, undefined)
+  assert.equal(switched.endpoint, undefined)
 })

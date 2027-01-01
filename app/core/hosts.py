@@ -5,17 +5,21 @@ from copy import deepcopy
 import nats
 from aiocache import cached
 from nats.js.client import JetStreamContext
+from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
+from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import on_shutdown, on_startup
 from app.core.manager import core_manager
 from app.db import GetDB
-from app.db.crud.host import get_host_by_id, get_hosts, upsert_inbounds
-from app.db.models import ProxyHostSecurity
+from app.db.crud.host import get_hosts, upsert_inbounds
+from app.db.models import ProxyHost, ProxyHostSecurity
 from app.models.host import (
     BaseHost,
     FinalMask,
+    HostResponse,
     TransportSettings,
     WireGuardHostOverrides,
     dump_final_mask_for_xray,
@@ -36,9 +40,10 @@ from app.nats import is_multi_worker, is_nats_enabled
 from app.nats.client import setup_nats_kv
 from app.nats.kv_cas import is_kv_miss
 from app.nats.message import MessageTopic
-from app.nats.router import router
+from app.nats.router import SnapshotNotWritten, router
 from app.subscription.base import normalize_and_remove_none_values
 from app.subscription.config_cache import clear_sub_config_cache
+from app.utils.crypto import public_key_pins
 from app.utils.logger import get_logger
 from config import runtime_settings
 from role import Role
@@ -107,7 +112,17 @@ def _client_finalmask(finalmask):
         if not isinstance(layers, list):
             continue
         kept = [layer for layer in layers if not _is_server_only_finalmask_layer(layer)]
-        if len(kept) == len(layers):
+        # Server authorization and login data must never be copied into a client subscription.
+        changed = len(kept) != len(layers)
+        for i, layer in enumerate(kept):
+            if not isinstance(layer, dict) or layer.get("type") != "xmc":
+                continue
+            settings = layer.get("settings")
+            if isinstance(settings, dict) and isinstance(settings.get("yggdrasil"), dict):
+                client = {"api": settings["yggdrasil"].get("api")}
+                kept[i] = {**layer, "settings": {**settings, "yggdrasil": client}}
+                changed = True
+        if not changed:
             continue
         if result is None:
             result = dict(finalmask)
@@ -138,6 +153,12 @@ def _normalize_finalmask_link(final_mask_settings: FinalMask | dict | str | None
             fms = dump_final_mask_for_xray(fms)
 
     if isinstance(fms, dict):
+        # Empty paddings explicitly disables the XMC preset, unlike an absent list.
+        for layer in fms.get("tcp") or []:
+            if isinstance(layer, dict) and layer.get("type") == "xmc":
+                settings = layer.get("settings")
+                if isinstance(settings, dict) and settings.get("paddings") == []:
+                    settings["noPadding"] = True
         fms = normalize_and_remove_none_values(fms)
 
     if fms:
@@ -346,6 +367,7 @@ async def _prepare_subscription_inbound_data(
         fingerprint=fp,
         allowinsecure=ais,
         pinned_peer_cert_sha256=pinned_peer_cert_sha256,
+        pinned_public_key_sha256=public_key_pins(pinned_peer_cert_sha256, inbound_config.get("key_pins", {})),
         verify_peer_cert_by_name=verify_peer_cert_by_name,
         alpn_list=alpn_list,
         ech_config_list=xray_ech.config_list if xray_ech else None,
@@ -516,9 +538,12 @@ async def _prepare_subscription_inbound_data(
         inbound_tti = inbound_config.get("tti")
         inbound_uplink_capacity = inbound_config.get("uplink_capacity")
         inbound_downlink_capacity = inbound_config.get("downlink_capacity")
-        inbound_congestion = inbound_config.get("congestion")
-        inbound_read_buffer_size = inbound_config.get("read_buffer_size")
-        inbound_write_buffer_size = inbound_config.get("write_buffer_size")
+        cwnd = ks.cwnd_multiplier if ks and ks.cwnd_multiplier is not None else inbound_config.get("cwnd_multiplier")
+        window = (
+            ks.max_sending_window
+            if ks and ks.max_sending_window is not None
+            else inbound_config.get("max_sending_window")
+        )
         transport_config = KCPTransportConfig(
             path="",
             host=[],
@@ -528,15 +553,8 @@ async def _prepare_subscription_inbound_data(
             downlink_capacity=ks.downlink_capacity
             if ks and ks.downlink_capacity is not None
             else inbound_downlink_capacity,
-            congestion=ks.congestion
-            if ks and ks.congestion is not None
-            else (inbound_congestion if inbound_congestion is not None else False),
-            read_buffer_size=ks.read_buffer_size
-            if ks and ks.read_buffer_size is not None
-            else inbound_read_buffer_size,
-            write_buffer_size=ks.write_buffer_size
-            if ks and ks.write_buffer_size is not None
-            else inbound_write_buffer_size,
+            cwnd_multiplier=cwnd,
+            max_sending_window=window,
         )
     elif network == "quic":
         qs = ts.quic_settings if ts else None
@@ -548,6 +566,8 @@ async def _prepare_subscription_inbound_data(
     elif network == "xdrive":
         xs = ts.xdrive_settings if ts else None
         transport_config = XDriveTransportConfig(
+            endpoint=inbound_config.get("xdrive_endpoint"),
+            db=inbound_config.get("xdrive_db"),
             remote_folder=inbound_config.get("xdrive_remote_folder"),
             service=inbound_config.get("xdrive_service"),
             secrets=inbound_config.get("xdrive_secrets"),
@@ -642,8 +662,16 @@ async def _prepare_subscription_inbound_data(
     )
 
 
+def _describe(exc: Exception) -> str:
+    """Error for the log; a validation error names its fields but not the rejected values."""
+    if isinstance(exc, ValidationError):
+        fields = {".".join(map(str, error["loc"])) for error in exc.errors(include_input=False)}
+        return f"invalid {', '.join(sorted(fields))}"
+    return repr(exc)
+
+
 class HostManager:
-    # setup() trusts a stored snapshot of prepared hosts over the DB. Bump the key when a release changes
+    # Workers load this snapshot of prepared hosts at startup and after messages. Bump the key when a release changes
     # what unchanged hosts prepare to, so NATS installs rebuild instead of serving the old data.
     # v3: the inbound finalmask no longer carries server-only "filter" layers ("state_v2" is taken by PR #1020).
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
@@ -652,12 +680,22 @@ class HostManager:
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
     # v9: include host id in prepared subscription data for per-admin host personalization.
     # v11: an OpenVPN host no longer prepares endpoints; every address is one remote.
-    STATE_CACHE_KEY = "state_v11"
+    # v11 (upstream): rebuild prepared hosts with native multiplex and client-only FinalMask projection,
+    #     with the default method for classic Shadowsocks and for legacy Shadowsocks inbounds.
+    # v12: the panel's own v11 and upstream's v11 were different snapshots under one key; a new key
+    #     makes every install rebuild, whichever v11 it had cached.
+    STATE_CACHE_KEY = "state_v12"
+    LEGACY_STATE_CACHE_KEYS = ("state_v8", "state_v9", "state_v10", "state_v11")
     KV_BUCKET_NAME = "host_manager_state"
+    RESYNC_ATTEMPTS = 3
 
     def __init__(self):
         self._hosts = {}
+        # Bumped on every change of _hosts, so a rebuild can tell a change landed while it read the database
+        self._generation = 0
         self._lock = Lock()
+        # Held from reading hosts in the database until they are applied and published
+        self._write_lock = Lock()
         self._nats_enabled = is_nats_enabled()
         self._multi_worker = is_multi_worker()
         self._nc: nats.NATS | None = None
@@ -675,22 +713,56 @@ class HostManager:
         async with self._lock:
             return dict(self._hosts)
 
-    async def _persist_state(self):
-        if not self._kv:
-            return
-        state = await self._snapshot_state()
+    @staticmethod
+    def _serialize_state(state: dict) -> bytes:
         # Serialize state to JSON using Pydantic model_dump
         serializable_state = {
             str(host_id): (host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data)
             for host_id, host_data in state.items()
         }
-        state_bytes = json.dumps(serializable_state).encode("utf-8")
+        return json.dumps(serializable_state).encode("utf-8")
+
+    async def _persist_state(self):
+        if not self._kv:
+            return
+        state_bytes = self._serialize_state(await self._snapshot_state())
         try:
+            # Keep evidence of rollback writes until the replacement snapshot is stored.
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
+            # Force older versions to load current hosts from the database on rollback.
+            for key in self.LEGACY_STATE_CACHE_KEYS:
+                await self._kv.delete(key)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")
 
-    async def _load_state_from_cache(self) -> bool:
+    async def _state_revision(self) -> int | None:
+        """Revision of the KV snapshot (0 when there is none); None without KV or when it cannot be read."""
+        if not self._kv:
+            return None
+        try:
+            entry = await self._kv.get(self.STATE_CACHE_KEY)
+            return entry.revision or 0
+        except Exception as exc:
+            if is_kv_miss(exc):
+                return 0
+            self._logger.warning(f"Failed to read host state revision from NATS KV: {exc}")
+            return None
+
+    async def _persist_state_if_unchanged(self, state: dict, revision: int) -> bool:
+        """Write the snapshot only if nobody wrote one after ``revision`` was read."""
+        try:
+            if revision == 0:
+                await self._kv.create(self.STATE_CACHE_KEY, self._serialize_state(state))
+            else:
+                await self._kv.update(self.STATE_CACHE_KEY, self._serialize_state(state), last=revision)
+            return True
+        except KeyWrongLastSequenceError as exc:
+            self._logger.debug(f"Host state snapshot changed meanwhile, not overwriting it: {exc!r}")
+            return False
+        except Exception as exc:
+            raise SnapshotNotWritten("host snapshot") from exc
+
+    async def _load_state_from_cache(self, *, check_legacy: bool = False) -> bool:
         if not self._kv:
             return False
 
@@ -698,6 +770,18 @@ class HostManager:
             entry = await self._kv.get(self.STATE_CACHE_KEY)
             if not entry or not entry.value:
                 return False
+
+            if check_legacy:
+                # JetStream revisions are ordered across keys in the same bucket.
+                for key in self.LEGACY_STATE_CACHE_KEYS:
+                    try:
+                        legacy_entry = await self._kv.get(key)
+                    except Exception as exc:
+                        if is_kv_miss(exc):
+                            continue
+                        raise
+                    if legacy_entry and (legacy_entry.revision or 0) > (entry.revision or 0):
+                        return False
 
             value = entry.value
             # Deserialize state using JSON
@@ -724,6 +808,7 @@ class HostManager:
 
             async with self._lock:
                 self._hosts = converted_state
+                self._generation += 1
             await self._reset_cache()
             return True
         except Exception as exc:
@@ -760,15 +845,59 @@ class HostManager:
         """Publish host update message via global router."""
         await router.publish(MessageTopic.HOST, message)
 
+    async def _read_hosts_from_db(self) -> dict:
+        async with GetDB() as db:
+            db_hosts = await get_hosts(db)
+            inbounds_list = await core_manager.get_inbounds()
+            hosts = {}
+            for host in db_hosts:
+                result = await self._prepare_host_entry(db, HostResponse.from_stored(host), inbounds_list)
+                if result:
+                    hosts[result[0]] = result[1]
+        return hosts
+
+    async def resync_from_db(self):
+        """Replace every host with the database state, without broadcasting it."""
+        for attempt in range(self.RESYNC_ATTEMPTS):
+            # Both are taken before the database is read: a change committed after the read shows up
+            # as a newer generation (made on this worker) or a newer KV revision (made on any worker)
+            revision = await self._state_revision()
+            generation = self._generation
+            hosts = await self._read_hosts_from_db()
+
+            async with self._lock:
+                raced = self._generation != generation
+                # The last attempt applies the read anyway: the change it may miss comes back as a message
+                if not raced or attempt == self.RESYNC_ATTEMPTS - 1:
+                    self._hosts = hosts
+                    await self._reset_cache()
+            if raced:
+                continue
+            # A snapshot write made during the outage may be lost too; a starting worker loads it.
+            # Not written over a newer snapshot, which may hold a change this read missed.
+            if revision is None:
+                if self._kv:
+                    raise SnapshotNotWritten("host snapshot revision is unreadable")
+                return
+            if await self._persist_state_if_unchanged(hosts, revision):
+                return
+        raise SnapshotNotWritten("hosts kept changing while they were reloaded")
+
     async def setup(self, db: AsyncSession):
         # Register handler with global router
         router.register_handler(MessageTopic.HOST, self._handle_host_message)
+        router.register_resync_handler(MessageTopic.HOST, self.resync_from_db)
 
         # Initialize NATS if enabled
         if self._nats_enabled:
             self._nc, self._js, self._kv = await setup_nats_kv(self.KV_BUCKET_NAME)
 
-        if await self._load_state_from_cache():
+        if await self._load_state_from_cache(check_legacy=True):
+            # The snapshot outlives a restart, also one after the database was restored or edited
+            try:
+                await self.resync_from_db()
+            except SnapshotNotWritten as exc:
+                self._logger.warning(f"Hosts were loaded from the database, but not written to NATS KV: {exc}")
             return
 
         db_hosts = await get_hosts(db)
@@ -787,6 +916,10 @@ class HostManager:
     ) -> tuple[int, SubscriptionInboundData] | None:
         if host.is_disabled or (host.inbound_tag not in inbounds_list):
             return None
+        if invalid := getattr(host, "invalid_settings", None):
+            # Without them the host would be served with settings nobody chose
+            self._logger.error(f'Skipping host "{host.id}", its stored settings are invalid: {", ".join(invalid)}')
+            return None
 
         # Handle downstream for xhttp. A disabled host can still supply download settings,
         # although it is not served as a standalone host. Without an existing, served download host,
@@ -799,7 +932,7 @@ class HostManager:
             and (ds_host := host.transport_settings.xhttp_settings.download_settings)
         ):
             has_download_host = True
-            downstream = await get_host_by_id(db, ds_host)
+            downstream = next(iter(await self._read_hosts(db, [ds_host])), None)
             if downstream is None or downstream.inbound_tag not in inbounds_list:
                 self._logger.warning(
                     f'Download host "{ds_host}" of host "{host.id}" is missing or its inbound is gone, '
@@ -807,11 +940,13 @@ class HostManager:
                 )
             else:
                 try:
-                    downstream_base = BaseHost.model_validate(downstream)
+                    downstream_base = HostResponse.from_stored(downstream)
+                    if downstream_base.invalid_settings:
+                        raise ValueError(f"invalid stored settings {', '.join(downstream_base.invalid_settings)}")
                     downstream_data = await _prepare_subscription_inbound_data(downstream_base)
                 except Exception as exc:
                     self._logger.warning(
-                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {exc!r}'
+                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {_describe(exc)}'
                     )
 
         try:
@@ -820,7 +955,9 @@ class HostManager:
             )
         except Exception as exc:
             # One broken host must not abort a full refresh or the startup rebuild
-            self._logger.error(f'Skipping host "{host.id}", its subscription settings cannot be prepared: {exc!r}')
+            self._logger.error(
+                f'Skipping host "{host.id}", its subscription settings cannot be prepared: {_describe(exc)}'
+            )
             return None
 
         # Return subscription data directly
@@ -829,8 +966,23 @@ class HostManager:
     async def add_host(self, db: AsyncSession, host: BaseHost):
         await self.add_hosts(db, [host])
 
+    @staticmethod
+    async def _read_hosts(db: AsyncSession, host_ids: list[int]) -> list[ProxyHost]:
+        """Read hosts from the database, also when the session already holds older copies of them."""
+        stmt = select(ProxyHost).where(ProxyHost.id.in_(host_ids)).execution_options(populate_existing=True)
+        return list((await db.execute(stmt)).scalars())
+
     async def add_hosts(self, db: AsyncSession, hosts: list[BaseHost]):
-        await self._add_hosts_impl(db, hosts)
+        """Serve these hosts as the database holds them now, which may be newer than what the caller read."""
+        host_ids = list(dict.fromkeys(host.id for host in hosts))
+        # Nobody waits for the lock with an open transaction: it would keep a connection and an old snapshot
+        await db.commit()
+        async with self._write_lock:
+            current = {host.id: host for host in await self._read_hosts(db, host_ids)}
+            await self._add_hosts_impl(db, [current[host_id] for host_id in host_ids if host_id in current])
+            for host_id in host_ids:
+                if host_id not in current:
+                    await self._remove_host_impl(host_id)
 
     async def _add_prepared_hosts_local(self, prepared_hosts: list[tuple[int, SubscriptionInboundData | dict]]):
         async with self._lock:
@@ -841,12 +993,13 @@ class HostManager:
                     self._hosts[host_id] = SubscriptionInboundData.model_validate(host_data)
                 else:
                     self._hosts[host_id] = host_data
+            self._generation += 1
             await self._reset_cache()
 
     async def _prepare_host_updates(
         self, db: AsyncSession, hosts: list[BaseHost]
     ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
-        serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
+        serialized_hosts = [HostResponse.from_stored(host) for host in hosts]
         inbounds_list = await core_manager.get_inbounds()
         await upsert_inbounds(db, inbounds_list)
         await db.commit()
@@ -869,6 +1022,8 @@ class HostManager:
         async with self._lock:
             for host_id in hosts_to_remove:
                 self._hosts.pop(host_id, None)
+            self._generation += 1
+            await self._reset_cache()
 
         await self._persist_state()
 
@@ -892,11 +1047,13 @@ class HostManager:
         await self._reset_cache()
 
     async def remove_host(self, id: int):
-        await self._remove_host_impl(id)
+        async with self._write_lock:
+            await self._remove_host_impl(id)
 
     async def _remove_host_local(self, id: int):
         async with self._lock:
             self._hosts.pop(id, None)
+            self._generation += 1
             await self._reset_cache()
         await self._persist_state()
 

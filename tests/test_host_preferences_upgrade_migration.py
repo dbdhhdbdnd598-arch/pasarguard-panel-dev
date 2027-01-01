@@ -26,7 +26,11 @@ HEAD = _HEADS[0]
 def _create_minimal_pre_dev_schema(conn: sa.Connection) -> None:
     conn.exec_driver_sql("CREATE TABLE settings (id INTEGER PRIMARY KEY, notification_enable JSON)")
     conn.exec_driver_sql("INSERT INTO settings (id, notification_enable) VALUES (1, '{}')")
-    conn.exec_driver_sql("CREATE TABLE notification_reminders (id INTEGER PRIMARY KEY)")
+    # Upstream's migration after 47b25ecf931d indexes this table on these columns; a real database has them.
+    conn.exec_driver_sql(
+        "CREATE TABLE notification_reminders "
+        "(id INTEGER PRIMARY KEY, user_id INTEGER, type VARCHAR(15), threshold INTEGER, for_chat BOOLEAN)"
+    )
     conn.exec_driver_sql("CREATE TABLE nodes (id INTEGER PRIMARY KEY, name VARCHAR(256))")
     conn.exec_driver_sql(
         "CREATE TABLE hosts (id INTEGER PRIMARY KEY, remark VARCHAR(256), noise_settings JSON, fragment_settings JSON)"
@@ -36,6 +40,7 @@ def _create_minimal_pre_dev_schema(conn: sa.Connection) -> None:
     )
     conn.exec_driver_sql("INSERT INTO users (id, username, note, proxy_settings) VALUES (1, 'alice', 'vip', '{}')")
     conn.exec_driver_sql("CREATE TABLE admins (id INTEGER PRIMARY KEY, username VARCHAR(34))")
+    conn.exec_driver_sql("CREATE TABLE next_plans (id INTEGER PRIMARY KEY, user_id INTEGER)")
 
 
 def _upgrade_from(conn: sa.Connection, revision: str) -> Config:

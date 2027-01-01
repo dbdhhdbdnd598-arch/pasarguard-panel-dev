@@ -197,25 +197,20 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
         delays: [],
         maxSplit: '',
       })
-    } else if (newType === 'sudoku') {
-      form.setValue(`tcp.${index}.settings`, {
-        password: '',
-        ascii: '',
-        customTable: '',
-        customTables: [],
-        paddingMin: undefined,
-        paddingMax: undefined,
-      })
+    } else if (newType === 'tsudoku') {
+      form.setValue(`tcp.${index}.settings`, { password: globalThis.crypto?.randomUUID?.() ?? '', paddingRate: 0, lowEntropy: false })
     } else if (newType === 'header-custom') {
       form.setValue(`tcp.${index}.settings`, {
         clients: [],
         servers: [],
         errors: [],
       })
+    } else if (newType === 'proxy-protocol') {
+      form.setValue(`tcp.${index}.settings`, { version: 2 })
     } else if (newType === 'xmc') {
       form.setValue(`tcp.${index}.settings`, {
         hostname: '',
-        usernames: [],
+        profiles: [],
         password: '',
       })
     } else if (newType === 'filter') {
@@ -257,8 +252,9 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="fragment">fragment</SelectItem>
-                            <SelectItem value="sudoku">sudoku</SelectItem>
+                            <SelectItem value="tsudoku">tsudoku</SelectItem>
                             <SelectItem value="header-custom">header-custom</SelectItem>
+                            <SelectItem value="proxy-protocol">PROXY protocol</SelectItem>
                             <SelectItem value="xmc">xmc</SelectItem>
                             {(allowServerOnlyMasks || selectField.value === 'filter') && <SelectItem value="filter">filter</SelectItem>}
                           </SelectContent>
@@ -274,7 +270,7 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
 
               {type === 'fragment' && <FragmentSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
 
-              {type === 'sudoku' && <SudokuSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
+              {type === 'tsudoku' && <TsudokuSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
 
               {type === 'header-custom' && (
                 <div className="bg-background space-y-4 rounded-md border p-3">
@@ -284,6 +280,26 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
                 </div>
               )}
 
+              {type === 'proxy-protocol' && (
+                <FormField
+                  control={form.control}
+                  name={`tcp.${index}.settings.version`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>PROXY protocol</FormLabel>
+                      <Select value={String(field.value ?? 2)} onValueChange={v => field.onChange(Number(v))}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">v1</SelectItem>
+                          <SelectItem value="2">v2</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )}
+                />
+              )}
               {type === 'xmc' && <XmcSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
 
               {type === 'filter' && <TcpFilterSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
@@ -376,6 +392,8 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
       form.setValue(`udp.${index}.settings`, { url: '', stunServers: [], tlsConfig: undefined })
     } else if (newType === 'udphop') {
       form.setValue(`udp.${index}.settings`, { mode: 'intervalRemote', interval: '30', remoteIPs: [], remotePorts: '' })
+    } else if (newType === 'turn') {
+      form.setValue(`udp.${index}.settings`, { servers: [] })
     } else if (newType === 'xdns') {
       form.setValue(`udp.${index}.settings`, { domains: [], resolvers: [] })
     } else if (newType === 'xicmp') {
@@ -388,15 +406,8 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
       form.setValue(`udp.${index}.settings`, { password: '', packetSize: '' })
     } else if (newType === 'noise') {
       form.setValue(`udp.${index}.settings`, { reset: undefined, noise: [] })
-    } else if (newType === 'sudoku') {
-      form.setValue(`udp.${index}.settings`, {
-        password: '',
-        ascii: '',
-        customTable: '',
-        customTables: [],
-        paddingMin: undefined,
-        paddingMax: undefined,
-      })
+    } else if (newType === 'tsudoku') {
+      form.setValue(`udp.${index}.settings`, { password: globalThis.crypto?.randomUUID?.() ?? '', paddingRate: 0, lowEntropy: false })
     } else if (newType === 'header-custom') {
       form.setValue(`udp.${index}.settings`, { client: [], server: [] })
     }
@@ -435,11 +446,12 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
                             <SelectItem value="mkcp-legacy">mkcp-legacy</SelectItem>
                             <SelectItem value="realm">realm</SelectItem>
                             {(allowClientOnlyMasks || selectField.value === 'udphop') && <SelectItem value="udphop">udphop</SelectItem>}
+                            {allowClientOnlyMasks && <SelectItem value="turn">TURN</SelectItem>}
                             <SelectItem value="xdns">xdns</SelectItem>
                             <SelectItem value="xicmp">xicmp</SelectItem>
                             <SelectItem value="salamander">salamander</SelectItem>
                             <SelectItem value="noise">noise</SelectItem>
-                            <SelectItem value="sudoku">sudoku</SelectItem>
+                            <SelectItem value="tsudoku">tsudoku</SelectItem>
                             <SelectItem value="header-custom">header-custom</SelectItem>
                             <SelectItem value="header-dns">{t('hostsDialog.finalmask.legacyType', { type: 'header-dns' })}</SelectItem>
                             <SelectItem value="header-dtls">{t('hostsDialog.finalmask.legacyType', { type: 'header-dtls' })}</SelectItem>
@@ -629,6 +641,17 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
                 </div>
               )}
 
+              {type === 'turn' && (
+                <div className="space-y-3">
+                  <XdnsObjectArrayField
+                    form={form}
+                    name={`udp.${index}.settings.servers`}
+                    label={t('hostsDialog.finalmask.turnServers')}
+                    hint={'[{"server":"relay.example:3478","username":"user","password":"…"}]'}
+                  />
+                  <MaskOptions form={form} prefix={`udp.${index}.settings`} numbers={['timeout', 'lifetime', 'idle']} toggle="noChannelBind" />
+                </div>
+              )}
               {type === 'xdns' && (
                 <div className="bg-background space-y-3 rounded-md border p-3">
                   <XdnsObjectArrayField form={form} name={`udp.${index}.settings.domains`} label={t('hostsDialog.finalmask.serverDomains')} hint={t('hostsDialog.finalmask.xdnsDomainsHint')} />
@@ -711,7 +734,7 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
                 </div>
               )}
 
-              {type === 'sudoku' && <SudokuSettingsForm prefix={`udp.${index}.settings`} form={form} />}
+              {type === 'tsudoku' && <TsudokuSettingsForm prefix={`udp.${index}.settings`} form={form} />}
 
               {type === 'xicmp' && (
                 <div className="bg-background space-y-3 rounded-md border p-3">
@@ -1183,112 +1206,31 @@ function FragmentSettingsForm({ prefix, form }: { prefix: string; form: UseFormR
   )
 }
 
-// Sudoku Settings Form
+// Tsudoku Settings Form
 // ==========================================
-function SudokuSettingsForm({ prefix, form }: { prefix: string; form: UseFormReturn<any> }) {
+function TsudokuSettingsForm({ prefix, form }: { prefix: string; form: UseFormReturn<any> }) {
   const { t } = useTranslation()
   return (
-    <div className="bg-background grid grid-cols-2 gap-3 rounded-md border p-3">
-      <FormField
-        control={form.control}
-        name={`${prefix}.password`}
-        render={({ field: inputField }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.password')}</FormLabel>
-            <FormControl>
-              <Input placeholder={t('hostsDialog.finalmask.password')} {...inputField} value={inputField.value || ''} className="h-8 text-xs" />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name={`${prefix}.ascii`}
-        render={({ field: inputField }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.ascii')}</FormLabel>
-            <FormControl>
-              <Input placeholder={t('hostsDialog.finalmask.asciiPlaceholder')} {...inputField} value={inputField.value || ''} className="h-8 text-xs" />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name={`${prefix}.customTable`}
-        render={({ field: inputField }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.customTable')}</FormLabel>
-            <FormControl>
-              <Input placeholder={t('hostsDialog.finalmask.customTable')} {...inputField} value={inputField.value || ''} className="h-8 text-xs" />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name={`${prefix}.customTables`}
-        render={({ field: inputField }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.customTables')}</FormLabel>
-            <FormControl>
-              <StringArrayPopoverInput
-                value={Array.isArray(inputField.value) ? inputField.value : []}
-                onChange={(next: string[]) => inputField.onChange(next)}
-                placeholder={t('hostsDialog.finalmask.customTablesPlaceholder')}
-                addPlaceholder={t('arrayInput.addPlaceholder')}
-                addButtonLabel={t('arrayInput.addButton')}
-                itemsLabel={t('arrayInput.items')}
-                emptyMessage={t('arrayInput.noItems')}
-                duplicateErrorMessage={t('arrayInput.duplicateError')}
-                clickToEditTitle={t('arrayInput.clickToEdit')}
-                editItemTitle={t('arrayInput.editItem')}
-                removeItemTitle={t('arrayInput.removeItem')}
-                saveEditTitle={t('arrayInput.saveEdit')}
-                cancelEditTitle={t('arrayInput.cancelEdit')}
-              />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name={`${prefix}.paddingMin`}
-        render={({ field: inputField }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.paddingMin')}</FormLabel>
-            <FormControl>
-              <Input
-                type="number"
-                placeholder="0"
-                {...inputField}
-                value={inputField.value ?? ''}
-                onChange={e => inputField.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                className="h-8 text-xs"
-              />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name={`${prefix}.paddingMax`}
-        render={({ field: inputField }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.paddingMax')}</FormLabel>
-            <FormControl>
-              <Input
-                type="number"
-                placeholder="0"
-                {...inputField}
-                value={inputField.value ?? ''}
-                onChange={e => inputField.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                className="h-8 text-xs"
-              />
-            </FormControl>
-          </FormItem>
-        )}
-      />
+    <div className="grid gap-3 sm:grid-cols-3">
+      <FormField control={form.control} name={prefix + '.password'} render={({ field }) => (
+        <FormItem>
+          <FormLabel>UUID</FormLabel>
+          <FormControl><Input {...field} dir="ltr" value={field.value ?? ''} /></FormControl>
+        </FormItem>
+      )} />
+      <FormField control={form.control} name={prefix + '.paddingRate'} render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('hostsDialog.finalmask.paddingRate')}</FormLabel>
+          <FormControl><Input {...field} type="number" min={0} max={1} step="any" value={field.value ?? ''}
+            onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))} /></FormControl>
+        </FormItem>
+      )} />
+      <FormField control={form.control} name={prefix + '.lowEntropy'} render={({ field }) => (
+        <FormItem className="flex items-center justify-between">
+          <FormLabel>{t('hostsDialog.finalmask.lowEntropy')}</FormLabel>
+          <FormControl><Switch checked={!!field.value} onCheckedChange={field.onChange} /></FormControl>
+        </FormItem>
+      )} />
     </div>
   )
 }
@@ -1296,7 +1238,7 @@ function SudokuSettingsForm({ prefix, form }: { prefix: string; form: UseFormRet
 function XmcSettingsForm({ prefix, form }: { prefix: string; form: UseFormReturn<any> }) {
   const { t } = useTranslation()
   return (
-    <div className="space-y-3 bg-background p-3 rounded-md border">
+    <div className="bg-background space-y-3 rounded-md border p-3">
       <div className="grid grid-cols-2 gap-3">
         <FormField
           control={form.control}
@@ -1324,29 +1266,46 @@ function XmcSettingsForm({ prefix, form }: { prefix: string; form: UseFormReturn
         />
       </div>
       <JsonArrayField form={form} name={`${prefix}.profiles`} label={t('hostsDialog.finalmask.profilesJson')} />
+      <MaskOptions form={form} prefix={prefix} numbers={['protocolVersion']} strings={['dataChannel', 'paddingChannel']} toggle="noPadding" />
+      <XdnsObjectArrayField form={form} name={`${prefix}.paddings`} label={t('hostsDialog.finalmask.xmcPaddings')} hint={'[{"direction":"c2s","length":"32-64","delay":"5-15"}]'} />
+      <JsonObjectField form={form} name={`${prefix}.yggdrasil`} label="Yggdrasil (JSON)" />
+    </div>
+  )
+}
+
+function MaskOptions({ form, prefix, numbers, strings = [], toggle }: { form: UseFormReturn<any>; prefix: string; numbers: string[]; strings?: string[]; toggle: string }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {[...numbers, ...strings].map(key => (
+        <FormField
+          key={key}
+          control={form.control}
+          name={`${prefix}.${key}`}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{key}</FormLabel>
+              <FormControl>
+                <Input
+                  dir="ltr"
+                  type={numbers.includes(key) ? 'number' : 'text'}
+                  value={field.value ?? ''}
+                  onChange={event => {
+                    const value = event.target.value
+                    field.onChange(value === '' ? undefined : numbers.includes(key) ? Number(value) : value)
+                  }}
+                />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+      ))}
       <FormField
         control={form.control}
-        name={`${prefix}.usernames`}
-        render={({ field: inputField }) => (
-          <FormItem className="col-span-2">
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.legacyUsernames')}</FormLabel>
-            <FormControl>
-              <StringArrayPopoverInput
-                value={Array.isArray(inputField.value) ? inputField.value : []}
-                onChange={(next: string[]) => inputField.onChange(next)}
-                placeholder={t('hostsDialog.finalmask.usernamesPlaceholder')}
-                addPlaceholder={t('arrayInput.addPlaceholder')}
-                addButtonLabel={t('arrayInput.addButton')}
-                itemsLabel={t('arrayInput.items')}
-                emptyMessage={t('arrayInput.noItems')}
-                duplicateErrorMessage={t('arrayInput.duplicateError')}
-                clickToEditTitle={t('arrayInput.clickToEdit')}
-                editItemTitle={t('arrayInput.editItem')}
-                removeItemTitle={t('arrayInput.removeItem')}
-                saveEditTitle={t('arrayInput.saveEdit')}
-                cancelEditTitle={t('arrayInput.cancelEdit')}
-              />
-            </FormControl>
+        name={`${prefix}.${toggle}`}
+        render={({ field }) => (
+          <FormItem className="flex items-center justify-between">
+            <FormLabel>{toggle}</FormLabel>
+            <Switch checked={!!field.value} onCheckedChange={field.onChange} />
           </FormItem>
         )}
       />
@@ -1762,7 +1721,7 @@ export function XrayStreamFinalmaskInboundAccordion({ accordionItemClassName, va
               }}
             />
           </div>
-          {enabled && <XrayStreamFinalmaskFields value={value} onChange={onChange} t={t} allowServerOnlyMasks />}
+          {enabled && <XrayStreamFinalmaskFields value={value} onChange={onChange} t={t} allowServerOnlyMasks allowClientOnlyMasks={false} />}
         </AccordionContent>
       </AccordionItem>
     </Accordion>

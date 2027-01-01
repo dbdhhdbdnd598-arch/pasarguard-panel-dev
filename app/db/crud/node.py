@@ -1,7 +1,9 @@
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, datetime, timedelta
+from operator import itemgetter
 
-from sqlalchemy import and_, bindparam, case, delete, func, literal_column, or_, select, update
-from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy import and_, bindparam, case, delete, func, insert, literal_column, or_, select, update
+from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, with_expression
 from sqlalchemy.sql.functions import coalesce
@@ -11,6 +13,7 @@ from app.db.compiles_types import DateDiff
 from app.db.models import (
     DataLimitResetStrategy,
     Node,
+    NodeEnrollment,
     NodeOutboundUsage,
     NodeStat,
     NodeStatus,
@@ -18,6 +21,7 @@ from app.db.models import (
     NodeUsageResetLogs,
     NodeUserUsage,
 )
+from app.db.retry import DEADLOCK_MAX_RETRIES, is_retriable_db_error
 from app.models.node import (
     NodeCreate,
     NodeListQuery,
@@ -456,7 +460,7 @@ async def get_node_stats(
     return NodeStatsList(period=period, start=start, end=end, stats=stats)
 
 
-async def create_node(db: AsyncSession, node: NodeCreate) -> Node:
+async def create_node(db: AsyncSession, node: NodeCreate, *, enrollment: NodeEnrollment | None = None) -> Node:
     """
     Creates a new node in the database.
 
@@ -467,11 +471,19 @@ async def create_node(db: AsyncSession, node: NodeCreate) -> Node:
     Returns:
         Node: The newly created Node object.
     """
-    await begin_immediate_if_sqlite(db)
+    # Completion has already locked the pending row. Restarting a SQLite
+    # transaction here would discard the invitation claim.
+    if enrollment is None:
+        await begin_immediate_if_sqlite(db)
     next_sort_order = (await db.execute(select(coalesce(func.max(Node.sort_order), -1) + 1))).scalar_one()
     db_node = Node(**node.model_dump(), sort_order=next_sort_order)
 
     db.add(db_node)
+    if enrollment is not None:
+        db_node.verify_maintenance = bool(node.api_port)
+        await db.flush()
+        enrollment.node_id = db_node.id
+        enrollment.reservation = None
     await db.commit()
     await db.refresh(db_node)
     await load_node_attrs(db_node)
@@ -499,6 +511,7 @@ async def remove_node(db: AsyncSession, db_node: Node) -> None:
     await db.execute(delete(NodeOutboundUsage).where(NodeOutboundUsage.node_id == node_id))
     await db.execute(delete(NodeUsageResetLogs).where(NodeUsageResetLogs.node_id == node_id))
     await db.execute(delete(NodeStat).where(NodeStat.node_id == node_id))
+    await db.execute(delete(NodeEnrollment).where(NodeEnrollment.node_id == node_id))
     await db.execute(delete(Node).where(Node.id == node_id))
 
     await db.commit()
@@ -536,10 +549,9 @@ async def modify_node(db: AsyncSession, db_node: Node, modify: NodeModify) -> No
     db_node.message = None
     db_node.node_version = None
 
-    if db_node.is_limited:
-        db_node.status = NodeStatus.limited
-    elif db_node.status == NodeStatus.limited or db_node.status not in (NodeStatus.disabled, NodeStatus.limited):
-        db_node.status = NodeStatus.connecting
+    # Disabling a node wins over its data limit, or it would come back on its own when the usage is reset.
+    if db_node.status != NodeStatus.disabled:
+        db_node.status = NodeStatus.limited if db_node.is_limited else NodeStatus.connecting
 
     await db.commit()
     await db.refresh(db_node)
@@ -580,6 +592,8 @@ async def update_node_status(
             last_status_change=datetime.now(UTC),
         )
     )
+    if status == NodeStatus.connected:
+        stmt = stmt.values(verify_maintenance=False)
     if expected_status is not None:
         stmt = stmt.where(Node.status == expected_status)
     result = await db.execute(stmt)
@@ -607,25 +621,45 @@ def _table_model(table: UsageTable):
     raise ValueError("Invalid table enum")
 
 
+def _same_timestamp(actual: datetime | None, expected: datetime | None) -> bool:
+    if actual is None or expected is None:
+        return actual is expected
+    if actual.tzinfo is not None:
+        actual = actual.astimezone(UTC).replace(tzinfo=None)
+    if expected.tzinfo is not None:
+        expected = expected.astimezone(UTC).replace(tzinfo=None)
+    return actual == expected
+
+
+def _same_row(row, seen) -> bool:
+    return (
+        seen is not None
+        and (row.status, row.message) == (seen.status, seen.message)
+        and _same_timestamp(row.last_status_change, seen.last_status_change)
+    )
+
+
 async def bulk_update_node_status(
     db: AsyncSession,
     updates: list[dict],
-) -> None:
+) -> dict[int, NodeStatus]:
     """
     Update multiple node statuses in a single query using bindparam.
 
+    Locks the target rows in ascending node_id order on every attempt, skips any row
+    that became disabled/limited or changed since this call began, and returns
+    the status each updated row had before.
+
     Args:
         db (AsyncSession): The database session.
-        updates (list[dict]): List of updates with keys: node_id, status, message, xray_version, node_version.
+        updates (list[dict]): List of updates with keys: node_id, status, message,
+            xray_version, node_version.
 
-    Example:
-        updates = [
-            {"node_id": 1, "status": NodeStatus.connected, "message": "", "xray_version": "1.8.0", "node_version": "0.1.0"},
-            {"node_id": 2, "status": NodeStatus.error, "message": "Connection failed", "xray_version": "", "node_version": ""},
-        ]
+    Returns:
+        dict[int, NodeStatus]: Replaced status by node ID, only for rows that were actually updated.
     """
     if not updates:
-        return
+        return {}
 
     stmt = (
         update(Node)
@@ -636,6 +670,7 @@ async def bulk_update_node_status(
         )
         .values(
             status=bindparam("status"),
+            verify_maintenance=case((bindparam("connected"), False), else_=Node.verify_maintenance),
             message=bindparam("message"),
             xray_version=bindparam("xray_version"),
             node_version=bindparam("node_version"),
@@ -643,15 +678,66 @@ async def bulk_update_node_status(
         )
     )
 
-    # Add timestamp to each update
-    now = datetime.now(UTC)
-    for upd in updates:
-        upd["now"] = now
+    # Workers updating the same nodes must lock the rows in the same order, or the database ends one of them
+    # as a deadlock.
+    ordered_updates = sorted(updates, key=itemgetter("node_id"))
+    node_ids = [upd["node_id"] for upd in ordered_updates]
 
-    # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
-    conn = await db.connection()
-    await conn.execute(stmt, updates)
-    await db.commit()
+    lock_stmt = (
+        select(
+            Node.id,
+            Node.status,
+            Node.last_status_change,
+            Node.message,
+        )
+        .where(Node.id.in_(node_ids))
+        .order_by(Node.id)
+        .with_for_update(key_share=True)
+    )
+
+    # What the rows held when the caller had its results: a write that lands while this one waits or retries is newer.
+    snapshot = select(Node.id, Node.status, Node.last_status_change, Node.message).where(Node.id.in_(node_ids))
+    seen = None
+
+    for attempt in range(1, DEADLOCK_MAX_RETRIES + 1):
+        try:
+            if seen is None:
+                seen = {row.id: row for row in (await db.execute(snapshot)).all()}
+                await db.rollback()
+            await begin_immediate_if_sqlite(db)
+            locked_rows = (await db.execute(lock_stmt)).all()
+            rows_by_id = {row.id: row for row in locked_rows}
+
+            now = datetime.now(UTC)
+            matched_updates = [
+                {
+                    "node_id": upd["node_id"],
+                    "status": upd["status"],
+                    "connected": upd["status"] == NodeStatus.connected,
+                    "message": upd["message"],
+                    "xray_version": upd["xray_version"],
+                    "node_version": upd["node_version"],
+                    "now": now,
+                }
+                for upd in ordered_updates
+                if (row := rows_by_id.get(upd["node_id"])) is not None
+                and row.status not in (NodeStatus.disabled, NodeStatus.limited)
+                and _same_row(row, seen.get(row.id))
+            ]
+
+            if matched_updates:
+                # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
+                conn = await db.connection()
+                await conn.execute(stmt, matched_updates)
+            await db.commit()
+            return {upd["node_id"]: rows_by_id[upd["node_id"]].status for upd in matched_updates}
+        except DBAPIError as err:
+            await db.rollback()
+            if attempt == DEADLOCK_MAX_RETRIES or not is_retriable_db_error(err):
+                raise
+            await asyncio.sleep(0.1 * attempt)
+
+    return {}
 
 
 async def clear_usage_data(
@@ -671,9 +757,32 @@ async def clear_usage_data(
     await db.commit()
 
 
-async def get_nodes_to_reset_usage(db: AsyncSession) -> list[Node]:
+def _is_reset_due(now: datetime, last_reset: datetime, strategy: DataLimitResetStrategy, reset_time: int) -> bool:
     """
-    Retrieves nodes whose usage needs to be reset based on their reset strategy and reset_time.
+    Whether the scheduled moment of the current day, week, month or year (UTC) has passed since the last reset.
+
+    `reset_time` is `day * 86400 + seconds of the day`. The day counts from Monday = 0 for `week` and from 1 for
+    `month` and `year`; `day` has no day part. A moment missed in an earlier period is not caught up, or an old node
+    would be reset as soon as it gets a schedule.
+    """
+    day, seconds = divmod(reset_time, 86400)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if strategy == DataLimitResetStrategy.week:
+        start -= timedelta(days=now.weekday())
+    elif strategy == DataLimitResetStrategy.month:
+        start = start.replace(day=1)
+        day = max(min(day, 28), 1) - 1  # every month has day 28
+    elif strategy == DataLimitResetStrategy.year:
+        start = start.replace(month=1, day=1)
+        day = max(day, 1) - 1
+    # Compare seconds, not dates: a stored reset_time can be too large for a date
+    scheduled = day * 86400 + seconds
+    return (last_reset - start).total_seconds() < scheduled <= (now - start).total_seconds()
+
+
+async def get_nodes_to_reset_usage(db: AsyncSession, node_ids: list[int] | None = None) -> list[Node]:
+    """
+    Retrieves nodes whose usage needs to be reset based on their reset strategy and reset_time, among `node_ids` if given.
     For reset_time == -1: Uses interval-based calculation (days since last reset)
     For reset_time >= 0: Uses absolute time calculation based on strategy
     """
@@ -718,110 +827,73 @@ async def get_nodes_to_reset_usage(db: AsyncSession) -> list[Node]:
                 else_=True,  # For time-based, fetch all candidates and filter in Python
             ),
         )
+        .execution_options(populate_existing=True)
     )
+    if node_ids is not None:
+        stmt = stmt.where(Node.id.in_(node_ids))
 
     nodes = (await db.execute(stmt)).unique().all()
 
-    # For nodes with reset_time >= 0, filter based on absolute time
-
+    # For nodes with reset_time >= 0, compare the last reset with the schedule
+    now = datetime.now(UTC)
     filtered_nodes = []
     for node, last_reset in nodes:
         if node.reset_time == -1:
             # Already filtered by SQL query
             filtered_nodes.append(node)
-        else:
-            # Time-based reset: check if current time matches the schedule
-            now = datetime.now(UTC)
-
-            should_reset = False
-
-            if node.data_limit_reset_strategy == DataLimitResetStrategy.day:
-                # reset_time is seconds of day (0-86400)
-                current_seconds = now.hour * 3600 + now.minute * 60 + now.second
-                last_reset_seconds = last_reset.hour * 3600 + last_reset.minute * 60 + last_reset.second
-
-                # Reset if we've passed the reset_time today and last reset was before today's reset time
-                if current_seconds >= node.reset_time and (
-                    now.date() > last_reset.date() or last_reset_seconds < node.reset_time
-                ):
-                    should_reset = True
-
-            elif node.data_limit_reset_strategy == DataLimitResetStrategy.week:
-                # reset_time is day_of_week * 86400 + seconds (0-604800)
-                target_day = node.reset_time // 86400
-                target_seconds = node.reset_time % 86400
-
-                current_day = now.weekday()
-                current_seconds = now.hour * 3600 + now.minute * 60 + now.second
-                current_week_seconds = current_day * 86400 + current_seconds
-
-                last_reset_day = last_reset.weekday()
-                last_reset_seconds = last_reset.hour * 3600 + last_reset.minute * 60 + last_reset.second
-                last_reset_week_seconds = last_reset_day * 86400 + last_reset_seconds
-
-                # Check if enough time has passed (at least 7 days) and we're past the target time
-                days_diff = (now.date() - last_reset.date()).days
-                if (
-                    days_diff >= 7
-                    and current_week_seconds >= node.reset_time
-                    and (last_reset_week_seconds < node.reset_time or days_diff > 7)
-                ):
-                    should_reset = True
-
-            elif node.data_limit_reset_strategy == DataLimitResetStrategy.month:
-                # reset_time is day_of_month * 86400 + seconds
-                target_day = min(node.reset_time // 86400, 28)  # Max day 28 to handle all months
-                target_seconds = node.reset_time % 86400
-
-                current_day = now.day
-                current_seconds = now.hour * 3600 + now.minute * 60 + now.second
-
-                # Check if we're past the target day and time in current month
-                # and last reset was before this month's target time
-                if (current_day > target_day or (current_day == target_day and current_seconds >= target_seconds)) and (
-                    now.year > last_reset.year
-                    or now.month > last_reset.month
-                    or (
-                        now.month == last_reset.month
-                        and (
-                            last_reset.day < target_day
-                            or (
-                                last_reset.day == target_day
-                                and last_reset.hour * 3600 + last_reset.minute * 60 + last_reset.second < target_seconds
-                            )
-                        )
-                    )
-                ):
-                    should_reset = True
-
-            elif node.data_limit_reset_strategy == DataLimitResetStrategy.year:
-                # reset_time is day_of_year * 86400 + seconds
-                target_day_of_year = node.reset_time // 86400
-                target_seconds = node.reset_time % 86400
-
-                current_day_of_year = now.timetuple().tm_yday
-                current_seconds = now.hour * 3600 + now.minute * 60 + now.second
-
-                last_reset_day_of_year = last_reset.timetuple().tm_yday
-
-                # Check if we're past the target day in current year
-                # and last reset was before this year's target time
-                if (
-                    current_day_of_year > target_day_of_year
-                    or (current_day_of_year == target_day_of_year and current_seconds >= target_seconds)
-                ) and (
-                    now.year > last_reset.year
-                    or (now.year == last_reset.year and last_reset_day_of_year < target_day_of_year)
-                ):
-                    should_reset = True
-
-            if should_reset:
-                filtered_nodes.append(node)
+            continue
+        if last_reset.tzinfo is None:  # SQLite and MySQL return UTC without an offset
+            last_reset = last_reset.replace(tzinfo=UTC)
+        if _is_reset_due(now, last_reset, node.data_limit_reset_strategy, node.reset_time):
+            filtered_nodes.append(node)
 
     return filtered_nodes
 
 
-async def reset_node_usage(db: AsyncSession, db_node: Node) -> Node:
+async def _lock_nodes(db: AsyncSession, node_ids: list[int]) -> None:
+    await db.execute(select(Node.id).where(Node.id.in_(node_ids)).order_by(Node.id).with_for_update(key_share=True))
+
+
+async def _log_and_zero_usage(db: AsyncSession, node_ids: list[int]) -> set[int]:
+    """Log and zero the usage of the nodes and let limited ones connect again. Does not commit.
+
+    Returns the IDs of the nodes that were limited, the caller has to reconnect them.
+
+    Works on the rows, not on the copies loaded before, so traffic, another reset or a disable in the meantime is not
+    overwritten. The rows are locked first (PostgreSQL/MySQL); on SQLite the INSERT is the first write, so it takes the
+    write lock before it reads them."""
+    if not node_ids:
+        return set()
+    selected = Node.id.in_(node_ids)
+    await _lock_nodes(db, node_ids)
+
+    reset_at = bindparam("reset_at", datetime.now(UTC), type_=NodeUsageResetLogs.created_at.type)
+    await db.execute(
+        insert(NodeUsageResetLogs.__table__).from_select(
+            ["node_id", "uplink", "downlink", "created_at"],
+            select(Node.id, Node.uplink, Node.downlink, reset_at).where(selected),
+        )
+    )
+    # A locking read, because a plain one can return an older status on MySQL
+    limited_ids = set(
+        await db.scalars(
+            select(Node.id).where(selected, Node.status == NodeStatus.limited).with_for_update(key_share=True)
+        )
+    )
+    await db.execute(
+        update(Node)
+        .where(selected)
+        .values(
+            uplink=0,
+            downlink=0,
+            status=case((Node.status == NodeStatus.limited, NodeStatus.connecting), else_=Node.status),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return limited_ids
+
+
+async def reset_node_usage(db: AsyncSession, db_node: Node) -> tuple[Node, bool]:
     """
     Resets the usage data for a node and logs the reset.
 
@@ -830,30 +902,16 @@ async def reset_node_usage(db: AsyncSession, db_node: Node) -> Node:
         db_node (Node): The node object whose usage is to be reset.
 
     Returns:
-        Node: The updated node object.
+        tuple[Node, bool]: The updated node object, and whether it was limited and has to be reconnected.
     """
-    # Create usage log entry with current uplink and downlink
-    usage_log = NodeUsageResetLogs(
-        node_id=db_node.id,
-        uplink=db_node.uplink,
-        downlink=db_node.downlink,
-    )
-    db.add(usage_log)
-
-    # Reset node usage to zero
-    db_node.uplink = 0
-    db_node.downlink = 0
-
-    if db_node.status == NodeStatus.limited:
-        db_node.status = NodeStatus.connecting
-
+    limited_ids = await _log_and_zero_usage(db, [db_node.id])
     await db.commit()
     await db.refresh(db_node)
     await load_node_attrs(db_node)
-    return db_node
+    return db_node, db_node.id in limited_ids
 
 
-async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> list[Node]:
+async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> tuple[list[Node], set[int]]:
     """
     Resets the usage data for a list of nodes and logs the resets.
 
@@ -862,30 +920,15 @@ async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> list[Nod
         nodes (list[Node]): The list of node objects whose usage is to be reset.
 
     Returns:
-        list[Node]: The updated list of node objects.
+        tuple[list[Node], set[int]]: The updated node objects, and the IDs of those that were limited and have to be
+            reconnected.
     """
-    for db_node in nodes:
-        # Create usage log entry
-        usage_log = NodeUsageResetLogs(
-            node_id=db_node.id,
-            uplink=db_node.uplink,
-            downlink=db_node.downlink,
-        )
-        db.add(usage_log)
-
-        # Reset usage to zero
-        db_node.uplink = 0
-        db_node.downlink = 0
-
-        # Update status if was limited
-        if db_node.status == NodeStatus.limited:
-            db_node.status = NodeStatus.connecting
-
+    node_ids = [node.id for node in nodes]
+    limited_ids = await _log_and_zero_usage(db, node_ids)
     await db.commit()
 
     # Refresh both existing history and new log timestamps from the database so
     # notification consumers can compare timestamps consistently (including SQLite).
-    node_ids = [node.id for node in nodes]
     refreshed = (
         (
             await db.execute(
@@ -901,7 +944,21 @@ async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> list[Nod
     )
     # Preserve input order
     refreshed_by_id = {n.id: n for n in refreshed}
-    return [refreshed_by_id[nid] for nid in node_ids if nid in refreshed_by_id]
+    return [refreshed_by_id[nid] for nid in node_ids if nid in refreshed_by_id], limited_ids
+
+
+async def reset_scheduled_node_usage(db: AsyncSession) -> tuple[list[Node], set[int]]:
+    """Reset the nodes whose scheduled reset is due. Returns the same as `bulk_reset_node_usage`.
+
+    The nodes are selected again once they are locked, so one that was reset, disabled or taken off its schedule in the
+    meantime is left alone."""
+    node_ids = [node.id for node in await get_nodes_to_reset_usage(db)]
+    if not node_ids:
+        return [], set()
+    await db.rollback()  # MySQL would keep reading the state of the first query
+    await begin_immediate_if_sqlite(db)
+    await _lock_nodes(db, node_ids)
+    return await bulk_reset_node_usage(db, await get_nodes_to_reset_usage(db, node_ids))
 
 
 async def remove_nodes(db: AsyncSession, node_ids: list[int]) -> None:
@@ -920,5 +977,6 @@ async def remove_nodes(db: AsyncSession, node_ids: list[int]) -> None:
     await db.execute(delete(NodeOutboundUsage).where(NodeOutboundUsage.node_id.in_(node_ids)))
     await db.execute(delete(NodeUsageResetLogs).where(NodeUsageResetLogs.node_id.in_(node_ids)))
     await db.execute(delete(NodeStat).where(NodeStat.node_id.in_(node_ids)))
+    await db.execute(delete(NodeEnrollment).where(NodeEnrollment.node_id.in_(node_ids)))
     await db.execute(delete(Node).where(Node.id.in_(node_ids)))
     await db.commit()

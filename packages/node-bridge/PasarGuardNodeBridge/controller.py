@@ -851,6 +851,7 @@ class Controller:
         Like a rejected user it goes back through the queue, but at the next round, with no attempt
         counted and nothing logged, so later users are not held back behind it.
         """
+        detail = mask_secrets(detail, [user])
         now = asyncio.get_running_loop().time()
         entry = self._sync_retries.get(user.email)
         if entry is None:

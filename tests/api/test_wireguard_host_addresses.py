@@ -129,7 +129,7 @@ def test_the_html_subscription_page_carries_the_wireguard_hosts_too(access_token
     group = create_group(access_token, inbound_tags=[tag])
     wireguard_user = create_user(access_token, group_ids=[group["id"]])
     moved = client.put(
-        f"/api/user/{wireguard_user['username']}/set_owner",
+        f"/api/user/by-username/{wireguard_user['username']}/set_owner",
         params={"admin_username": operator["username"]},
         headers=auth_headers(access_token),
     )

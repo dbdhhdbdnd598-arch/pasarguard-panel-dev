@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from copy import deepcopy
 from ipaddress import ip_interface
 from pathlib import PosixPath
 
 import commentjson
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from app.models.core import CoreType
 from app.models.protocol import ProxyProtocol
 from app.utils.crypto import (
+    certificate_key_pin,
     get_cert_SANs,
     get_wireguard_public_key,
     get_x25519_public_key,
@@ -18,6 +22,35 @@ from app.utils.crypto import (
     validate_mldsa65_verify,
     validate_wireguard_key,
 )
+
+DEFAULT_CLASSIC_SHADOWSOCKS_METHOD = "chacha20-ietf-poly1305"
+
+
+MAX_TLS_FILE_SIZE = 1024 * 1024
+BLOCKED_TLS_FILE_DIRS = ("/proc", "/sys", "/dev")
+
+
+def _read_tls_file(path: str, *, private_key: bool = False) -> bytes:
+    """Read a certificateFile or keyFile that a core config names on the panel server.
+
+    The content goes to the nodes, so a keyFile must be a private key and not any file the panel can read. A device
+    or a huge file would block the panel. Errors never contain the content.
+    """
+    real_path = os.path.realpath(path)
+    if real_path.startswith(tuple(f"{directory}/" for directory in BLOCKED_TLS_FILE_DIRS)) or not os.path.isfile(
+        real_path
+    ):
+        raise ValueError(f"{path} is not a regular file")
+    with open(real_path, "rb") as file:
+        content = file.read(MAX_TLS_FILE_SIZE + 1)
+    if len(content) > MAX_TLS_FILE_SIZE:
+        raise ValueError(f"{path} is too large for a certificate file")
+    if private_key:
+        try:
+            load_pem_private_key(content, password=None)
+        except ValueError, TypeError, UnsupportedAlgorithm:
+            raise ValueError(f"{path} is not an unencrypted PEM private key") from None
+    return content
 
 
 def _protocols_from_inbounds_by_tag(inbounds_by_tag: dict[str, dict]) -> frozenset[ProxyProtocol]:
@@ -90,7 +123,7 @@ class XRayConfig(dict):
         self._inbounds = []
         self._inbounds_by_tag = {}
         self._fallbacks_inbound = []
-        self._processed_tls_sans: dict[int, list[str]] = {}
+        self._processed_tls_sans: dict[int, tuple[list[str], dict[str, str]]] = {}
         self._protocols: frozenset[ProxyProtocol] = frozenset()
 
         # Registery pattern for network handlers, making it easy to add support for new network types in the future
@@ -217,6 +250,7 @@ class XRayConfig(dict):
 
     def _handle_tls_settings(self, tls_settings: dict, settings: dict, inbound_tag: str):
         """Handle TLS security settings."""
+        # Skip inbound ALPN in subscriptions. Inheriting h2 can break WebSockets behind a CDN.
         settings["tls"] = "tls"
         settings["pinnedPeerCertSha256"] = tls_settings.get("pinnedPeerCertSha256", "")
         settings["fp"] = tls_settings.get("fingerprint", "chrome")
@@ -226,24 +260,25 @@ class XRayConfig(dict):
         # Do not read the files again: reuse the SANs collected on the first pass.
         cache_key = id(tls_settings)
         if cache_key in self._processed_tls_sans:
-            settings["sni"].extend(self._processed_tls_sans[cache_key])
+            sans, settings["key_pins"] = self._processed_tls_sans[cache_key]
+            settings["sni"].extend(sans)
             return tls_settings
         processed_sans: list[str] = []
+        key_pins = settings["key_pins"] = {}
         for certificate in tls_settings.get("certificates", []):
             serve_on_node = certificate.pop("serveOnNode", False)
             if serve_on_node:
                 # prevent error on parse by xray core
                 continue
             if certificate.get("certificateFile", None):
-                with open(certificate["certificateFile"], "rb") as file:
-                    cert = file.read()
-                    cert_sans = get_cert_SANs(cert)
-                    settings["sni"].extend(cert_sans)
-                    processed_sans.extend(cert_sans)
+                cert = _read_tls_file(certificate["certificateFile"])
+                cert_sans = get_cert_SANs(cert)
+                key_pins.update(certificate_key_pin(cert))
+                settings["sni"].extend(cert_sans)
+                processed_sans.extend(cert_sans)
 
                 if certificate.get("keyFile", None):
-                    with open(certificate["keyFile"], "rb") as file:
-                        key = file.read()
+                    key = _read_tls_file(certificate["keyFile"], private_key=True)
                 else:
                     raise ValueError(f"{inbound_tag} inbound doesn't keyFile in tlsSettings")
 
@@ -260,10 +295,11 @@ class XRayConfig(dict):
                 if isinstance(cert, str):
                     cert = cert.encode()
                 cert_sans = get_cert_SANs(cert)
+                key_pins.update(certificate_key_pin(cert))
                 settings["sni"].extend(cert_sans)
                 processed_sans.extend(cert_sans)
 
-        self._processed_tls_sans[cache_key] = processed_sans
+        self._processed_tls_sans[cache_key] = processed_sans, key_pins
         return tls_settings
 
     def _handle_reality_settings(self, tls_settings: dict, settings: dict, inbound_tag: str):
@@ -286,7 +322,7 @@ class XRayConfig(dict):
         except IndexError, TypeError:
             raise ValueError(f"You need to define at least one shortID in realitySettings of {inbound_tag}")
         try:
-            settings["spx"] = tls_settings.get("spiderX")
+            settings["spx"] = tls_settings.get("spiderX", "")
         except Exception:
             settings["spx"] = ""
 
@@ -329,7 +365,7 @@ class XRayConfig(dict):
         if isinstance(path, str) or isinstance(host, str):
             raise TypeError(
                 f"Settings of {inbound_tag} for path and host must be list, not str\n"
-                "https://xtls.github.io/config/transports/tcp.html#httpheaderobject"
+                "https://xtls.github.io/en/config/transports/raw.html#httpheaderobject"
             )
 
         if path and isinstance(path, list):
@@ -348,7 +384,7 @@ class XRayConfig(dict):
         if isinstance(path, list) or isinstance(host, list):
             raise TypeError(
                 "Settings for path and host must be str, not list\n"
-                "https://xtls.github.io/config/transports/websocket.html#websocketobject"
+                "https://xtls.github.io/en/config/transports/websocket.html#websocketobject"
             )
 
         if isinstance(path, str):
@@ -428,9 +464,8 @@ class XRayConfig(dict):
         settings["tti"] = net_settings.get("tti")
         settings["uplink_capacity"] = net_settings.get("uplinkCapacity")
         settings["downlink_capacity"] = net_settings.get("downlinkCapacity")
-        settings["congestion"] = net_settings.get("congestion")
-        settings["read_buffer_size"] = net_settings.get("readBufferSize")
-        settings["write_buffer_size"] = net_settings.get("writeBufferSize")
+        settings["cwnd_multiplier"] = net_settings.get("cwndMultiplier")
+        settings["max_sending_window"] = net_settings.get("maxSendingWindow")
 
     def _handle_http_settings(self, net_settings: dict, settings: dict, inbound_tag: str = ""):
         """Handle HTTP network settings."""
@@ -463,6 +498,8 @@ class XRayConfig(dict):
 
     def _handle_xdrive_settings(self, net_settings: dict, settings: dict, inbound_tag: str = ""):
         """Normalize XDrive settings for the subscription model."""
+        settings["xdrive_endpoint"] = net_settings.get("endpoint")
+        settings["xdrive_db"] = net_settings.get("db")
         settings["xdrive_remote_folder"] = net_settings.get("remoteFolder")
         settings["xdrive_service"] = net_settings.get("service")
         settings["xdrive_secrets"] = net_settings.get("secrets")
@@ -500,7 +537,31 @@ class XRayConfig(dict):
 
     def _handle_shadowsocks_settings(self, inbound_settings: dict, settings: dict):
         """Handle shadowsocks special settings."""
-        settings["method"] = inbound_settings.get("method", "")
+        method = inbound_settings.get("method")
+        if method is not None and not isinstance(method, str):
+            raise ValueError("Shadowsocks method must be a string")
+        method = method or DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
+        if not method.startswith("2022-blake3"):
+            method = method.lower()
+            aliases = {
+                "aead_aes_128_gcm": "aes-128-gcm",
+                "aead_aes_256_gcm": "aes-256-gcm",
+                "aead_chacha20_poly1305": "chacha20-ietf-poly1305",
+                "aead_xchacha20_poly1305": "xchacha20-poly1305",
+            }
+            method = aliases.get(method, method)
+            if method not in {
+                "aes-128-gcm",
+                "aes-256-gcm",
+                "chacha20-poly1305",
+                "chacha20-ietf-poly1305",
+                "xchacha20-poly1305",
+                "xchacha20-ietf-poly1305",
+            }:
+                # Legacy classic inbounds could carry placeholders such as "none" and "plain"
+                # because the actual cipher was selected per user.
+                method = DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
+        settings["method"] = method
         if settings["method"] == "2022-blake3-chacha20-poly1305":
             raise ValueError("only 2022-blake3-aes-*-gcm methods are supported")
         if settings["method"].startswith("2022-blake3"):
@@ -637,6 +698,9 @@ class XRayConfig(dict):
 
         if inbound["protocol"] == "shadowsocks":
             self._handle_shadowsocks_settings(inbound["settings"], settings)
+            # The config is a deep copy. Send the same cipher that subscriptions advertise.
+            if not settings["is_2022"]:
+                inbound["settings"]["method"] = settings["method"]
 
         if inbound["protocol"] == "masque":
             settings["remote_dns"] = inbound["settings"].get("remoteDNS") or inbound["settings"].get("remote_dns")
@@ -720,6 +784,13 @@ class XRayConfig(dict):
     def to_str(self, **json_kwargs) -> str:
         """Convert the config to a JSON string."""
         return json.dumps(self, **json_kwargs)
+
+    @property
+    def has_classic_shadowsocks(self) -> bool:
+        return any(
+            inbound["protocol"] == "shadowsocks" and not inbound["is_2022"]
+            for inbound in self._inbounds_by_tag.values()
+        )
 
     @property
     def inbounds_by_tag(self) -> dict:

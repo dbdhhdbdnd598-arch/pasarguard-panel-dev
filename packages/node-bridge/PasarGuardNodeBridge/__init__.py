@@ -12,10 +12,10 @@ Features:
 - Extensible with custom metadata via the `extra` argument
 
 Author: PasarGuard
-Version: 0.11.2
+Version: 0.13.1
 """
 
-__version__ = "0.11.2"
+__version__ = "0.14.0"
 __author__ = "PasarGuard"
 
 
@@ -41,7 +41,7 @@ from PasarGuardNodeBridge.storage import (
     SnapshotUserSyncStoreProtocol,
     UserSyncStoreProtocol,
 )
-from PasarGuardNodeBridge.utils import create_proxy, create_user
+from PasarGuardNodeBridge.utils import create_limits, create_proxy, create_user
 
 
 class NodeType(str, Enum):
@@ -78,6 +78,8 @@ def create_node(
             - logger (logging.Logger): Custom logger instance. If None, a default logger is created.
             - default_timeout (int): Default timeout in seconds for public API methods. Defaults to 10.
             - internal_timeout (int): Default timeout in seconds for internal operations. Defaults to 15.
+            - max_closed_streams (int | None): gRPC closed-stream history per connection. Defaults to 4096.
+              Values below 128 are raised to 128. Use None to keep the h2 default.
             - proxy (str): Optional upstream proxy URL. Supports socks4, socks4a, socks5, socks5h,
               http, and https URL forms with or without credentials.
 
@@ -147,6 +149,7 @@ def create_node_from_config(config: NodeConfig, **runtime_overrides: Any) -> Pas
     connection = NodeType(data.pop("connection"))
     if connection is NodeType.rest:
         data.pop("max_message_size", None)
+        data.pop("max_closed_streams", None)
     return create_node(connection=connection, **data)
 
 
@@ -181,6 +184,7 @@ __all__ = [
     "PasarGuardNode",
     "SnapshotUserSyncStoreProtocol",
     "UserSyncStoreProtocol",
+    "create_limits",
     "create_node",
     "create_node_from_config",
     "create_node_from_registry",

@@ -13,6 +13,7 @@ from app.models.subscription import (
     WebSocketTransportConfig,
     XHTTPTransportConfig,
 )
+from app.utils.crypto import public_key_pins
 
 # What a malformed link raises from parse_share_link or a builder (pydantic's ValidationError is a ValueError).
 SHARE_LINK_ERRORS = (ValueError, KeyError, TypeError, AttributeError, IndexError)
@@ -90,7 +91,7 @@ def parse_share_link(link: str) -> tuple[str, SubscriptionInboundData, dict, dic
                 method, _, password = (unquote(part) for part in userinfo.partition(":"))
             else:
                 method, _, password = _b64decode_text(unquote(userinfo)).partition(":")
-            settings = {"method": method, "password": password}
+            settings = {"password": password}
         else:
             settings = {"id" if scheme == "vless" else "password": unquote(userinfo)}
     else:
@@ -152,6 +153,7 @@ def parse_share_link(link: str) -> tuple[str, SubscriptionInboundData, dict, dic
             ech_config_list=params.get("ech") or None,
             ech_query_strategy=params.get("echForceQuery") or None,
             pinned_peer_cert_sha256=params.get("pcs") or None,
+            pinned_public_key_sha256=public_key_pins(params.get("pcs"), {}),
             verify_peer_cert_by_name=[name for name in params.get("vcn", "").split(",") if name],
             cipher_suites=params.get("cs") or None,
             reality_public_key=params.get("pbk", ""),
@@ -162,6 +164,7 @@ def parse_share_link(link: str) -> tuple[str, SubscriptionInboundData, dict, dic
         transport_config=transport,
         encryption=params.get("encryption") or "none",
         inbound_flow=params.get("flow", ""),
+        method=method if protocol == "shadowsocks" else "",
         finalmask=_finalmask(params.get("fm", "")),
         finalmask_link=params.get("fm") or None,
     )

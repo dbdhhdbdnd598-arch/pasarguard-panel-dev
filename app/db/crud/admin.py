@@ -1,16 +1,19 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, not_, select, update
+from sqlalchemy import ColumnElement, Row, and_, case, delete, func, not_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import DetachedInstanceError
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.general import (
     fetch_simple_list,
     get_scoped_user_usage,
 )
 from app.db.crud.locking import locked_in_id_order
+from app.db.crud.user import NODE_SERVED_STATUSES, MovedUsers, delete_matching_users, move_users_to_admin
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -42,6 +45,13 @@ from app.models.stats import Period, UserUsageStatsList
 from app.utils.logger import get_logger
 
 logger = get_logger("admin-crud")
+
+# Selects the admins to limit, and is checked again when the status is written.
+ADMIN_OVER_LIMIT: ColumnElement[bool] = and_(
+    Admin.status == AdminStatus.active,
+    Admin.data_limit > 0,
+    Admin.used_traffic >= Admin.data_limit,
+)
 
 
 async def _load_admin_non_role_attrs(
@@ -176,14 +186,52 @@ async def create_admin(db: AsyncSession, admin: AdminCreate) -> Admin:
     return db_admin
 
 
-async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminModify) -> Admin:
+async def lock_admin_status(db: AsyncSession, db_admin: Admin) -> None:
+    """Lock the admin until the next commit and reload the values its status depends on.
+
+    The limit job can change the status after the admin was loaded. SQLAlchemy would also leave the status out of
+    the UPDATE when the new one equals the loaded value.
     """
-    Updates an admin's details.
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores FOR UPDATE. Take the writer slot without rolling back
+        # and expiring the other admins in a bulk operation.
+        await db.execute(
+            update(Admin)
+            .where(Admin.id == db_admin.id)
+            .values(status=Admin.status)
+            .execution_options(synchronize_session=False)
+        )
+    await db.refresh(
+        db_admin, attribute_names=["status", "data_limit", "used_traffic", "role_id"], with_for_update=True
+    )
+    # A locking read also bypasses an earlier REPEATABLE READ snapshot on MySQL.
+    # Reload both the policy and the relationship, even if the FK hasn't changed.
+    role = await db.get(AdminRole, db_admin.role_id, populate_existing=True, with_for_update={"read": True})
+    set_committed_value(db_admin, "role", role)
+
+
+async def _refresh_admin_with_role(db: AsyncSession, db_admin: Admin) -> None:
+    """Read the committed status and policy together, replacing any cached role."""
+    stmt = (
+        select(Admin)
+        .where(Admin.id == db_admin.id)
+        .options(joinedload(Admin.role))
+        .execution_options(populate_existing=True)
+    )
+    (await db.scalars(stmt)).one()
+
+
+async def update_admin(
+    db: AsyncSession, db_admin: Admin, modified_admin: AdminModify, *, hashed_password: str | None = None
+) -> Admin:
+    """
+    Updates an admin's details. Call `lock_admin_status` first when the status, data limit or role changes.
 
     Args:
         db (AsyncSession): Database session.
         dbadmin (Admin): The admin object to be updated.
         modified_admin (AdminModify): The modified admin data.
+        hashed_password: The hash of the new password, if the caller already made it.
 
     Returns:
         Admin: The updated admin object.
@@ -208,7 +256,7 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         usage_percentage = db_admin.used_traffic * 100 / db_admin.data_limit if db_admin.data_limit else 0
         await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage, usage_percentage)
     if modified_admin.password is not None:
-        db_admin.hashed_password = await hash_password(modified_admin.password)
+        db_admin.hashed_password = hashed_password or await hash_password(modified_admin.password)
         db_admin.password_reset_at = datetime.now(UTC)
     if modified_admin.role_id is not None:
         db_admin.role_id = modified_admin.role_id
@@ -234,7 +282,7 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         db_admin.notification_enable = modified_admin.notification_enable.model_dump()
 
     await db.commit()
-    await db.refresh(db_admin)
+    await _refresh_admin_with_role(db, db_admin)
     await load_admin_attrs(db_admin)
     return db_admin
 
@@ -561,42 +609,38 @@ async def delete_admin_notification_reminders(
 
 async def get_active_to_limited_admins(db: AsyncSession) -> list[Admin]:
     """Return ALL active admins that have exceeded their data_limit (for status flip)."""
-    stmt = (
-        select(Admin)
-        .options(selectinload(Admin.role))
-        .where(
-            Admin.status == AdminStatus.active,
-            Admin.data_limit.isnot(None),
-            Admin.data_limit > 0,
-            Admin.used_traffic >= Admin.data_limit,
-        )
-    )
+    stmt = select(Admin).options(selectinload(Admin.role)).where(ADMIN_OVER_LIMIT)
     return list((await db.execute(stmt)).scalars().all())
 
 
-async def update_admin_status(db: AsyncSession, db_admin: Admin, new_status: AdminStatus) -> Admin:
+async def limit_admin(db: AsyncSession, db_admin: Admin) -> bool:
     """
-    Update an admin's status and record the transition time.
+    Flip an admin to limited and record the transition time, if it is still active and over its data limit.
 
     Args:
         db: Database session.
-        db_admin: The admin to update.
-        new_status: The new status to set.
+        db_admin: The admin to limit. Reloaded only if its row was updated.
 
     Returns:
-        Admin: The updated admin object.
+        bool: Whether this call limited the admin.
     """
-    db_admin.status = new_status
-    db_admin.last_status_change = datetime.now(UTC)
+    result = await db.execute(
+        update(Admin)
+        .where(Admin.id == db_admin.id, ADMIN_OVER_LIMIT)
+        .values(status=AdminStatus.limited, last_status_change=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
     await db.commit()
-    await db.refresh(db_admin)
+    if not result.rowcount:
+        return False
+    await _refresh_admin_with_role(db, db_admin)
     await load_admin_attrs(db_admin)
-    return db_admin
+    return True
 
 
 async def reset_admin_usage(db: AsyncSession, db_admin: Admin) -> Admin:
     """
-    Retrieves an admin's usage by their username.
+    Resets an admin's usage. Call `lock_admin_status` first: a limited admin is activated again.
     Args:
         db (AsyncSession): Database session.
         db_admin (Admin): The admin object to be updated.
@@ -618,13 +662,13 @@ async def reset_admin_usage(db: AsyncSession, db_admin: Admin) -> Admin:
             .execution_options(synchronize_session=False)
         )
 
-        # After reset, used_traffic = 0 so the admin is no longer limited
-        if db_admin.status == AdminStatus.limited:
-            db_admin.status = AdminStatus.active
-            db_admin.last_status_change = datetime.now(UTC)
+    # After reset, used_traffic = 0 so the admin is no longer limited
+    if db_admin.status == AdminStatus.limited:
+        db_admin.status = AdminStatus.active
+        db_admin.last_status_change = datetime.now(UTC)
 
     await db.commit()
-    await db.refresh(db_admin)
+    await _refresh_admin_with_role(db, db_admin)
     await db.refresh(db_admin, attribute_names=["usage_logs"])
     await load_admin_attrs(db_admin)
     return db_admin
@@ -720,17 +764,8 @@ async def get_admins_count(db: AsyncSession) -> int:
     return count
 
 
-async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
-    """
-    Removes multiple admins from the database by ID.
-
-    Args:
-        db (AsyncSession): Database session.
-        admin_ids (list[int]): List of admin IDs to remove.
-    """
-    if not admin_ids:
-        return
-
+async def _delete_admin_rows(db: AsyncSession, admin_ids: list[int]) -> None:
+    """Delete admins and every row they own, leaving any remaining users without an owner. Does not commit."""
     # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
     # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
     # whoever gets the id next.
@@ -743,4 +778,67 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     await db.execute(delete(AdminNotificationReminder).where(AdminNotificationReminder.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminUsageLogs).where(AdminUsageLogs.admin_id.in_(admin_ids)))
     await db.execute(delete(Admin).where(Admin.id.in_(admin_ids)))
+
+
+async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
+    """
+    Removes multiple admins from the database by ID. Their users are kept without an owner.
+
+    Args:
+        db (AsyncSession): Database session.
+        admin_ids (list[int]): List of admin IDs to remove.
+    """
+    if not admin_ids:
+        return
+
+    await _delete_admin_rows(db, admin_ids)
     await db.commit()
+
+
+async def lock_admins(db: AsyncSession, admin_ids: list[int]) -> dict[int, Admin]:
+    """Lock admins until the commit and return their current state, by ID; missing admins are left out.
+
+    A user created for one of them meanwhile waits on its foreign key, so it is not overlooked. On SQLite this takes
+    the writer lock, which ends the current transaction and expires what it loaded.
+    """
+    await begin_immediate_if_sqlite(db)
+    admins = await db.scalars(
+        select(Admin)
+        .options(selectinload(Admin.role))
+        .where(Admin.id.in_(admin_ids))
+        .order_by(Admin.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {admin.id: admin for admin in admins}
+
+
+async def remove_admins_and_move_users(
+    db: AsyncSession, admin_ids: list[int], target_id: int, *, disable_users: bool = False
+) -> MovedUsers:
+    """Move the users of the given admins to another admin with their traffic, then delete the admins.
+
+    Lock all of these admins first with ``lock_admins``.
+    """
+    if target_id in admin_ids:
+        raise ValueError("The users must go to an admin that is not being deleted")
+    moved = await move_users_to_admin(db, User.admin_id.in_(admin_ids), target_id, disable=disable_users)
+    # The receiving admin takes over the users' traffic, like set_owner does.
+    await db.execute(
+        update(Admin).where(Admin.id == target_id).values(used_traffic=Admin.used_traffic + moved.used_traffic)
+    )
+    await _delete_admin_rows(db, admin_ids)
+    await db.commit()
+    return moved
+
+
+async def remove_admins_and_users(db: AsyncSession, admin_ids: list[int]) -> tuple[int, list[Row]]:
+    """Delete the given admins with all of their users.
+
+    Lock the admins first with ``lock_admins``. Returns the number of deleted users, and the `id`/`proxy_settings`
+    rows of those that nodes may still serve.
+    """
+    rows = await delete_matching_users(db, User.admin_id.in_(admin_ids))
+    await _delete_admin_rows(db, admin_ids)
+    await db.commit()
+    return len(rows), [row for row in rows if row.status in NODE_SERVED_STATUSES]

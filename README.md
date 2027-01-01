@@ -221,8 +221,6 @@ pasarguard cli generate-temp-key
 pasarguard --help
 ```
 
-
-
 # 📚 Documentation
 
 <div align="left">

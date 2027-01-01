@@ -1,3 +1,4 @@
+import { DEFAULT_XRAY_OUTBOUNDS } from '@/lib/default-xray-core-config'
 import { ClientTemplateType } from '@/service/api'
 import { z } from 'zod'
 
@@ -75,7 +76,7 @@ rules:
       log: {
         access: '',
         error: '',
-        loglevel: 'warning',
+        logLevel: 'warning',
       },
       inbounds: [
         {
@@ -84,7 +85,7 @@ rules:
           listen: '127.0.0.1',
           protocol: 'socks',
           sniffing: { enabled: true, destOverride: ['http', 'tls'], routeOnly: false },
-          settings: { auth: 'noauth', udp: true, allowTransparent: false },
+          settings: { auth: 'noauth', udp: true },
         },
         {
           tag: 'http',
@@ -92,19 +93,10 @@ rules:
           listen: '127.0.0.1',
           protocol: 'http',
           sniffing: { enabled: true, destOverride: ['http', 'tls'], routeOnly: false },
-          settings: { auth: 'noauth', udp: true, allowTransparent: false },
+          settings: { allowTransparent: false },
         },
       ],
-      outbounds: [
-        {
-          protocol: 'freedom',
-          tag: 'DIRECT',
-        },
-        {
-          protocol: 'blackhole',
-          tag: 'BLOCK',
-        },
-      ],
+      outbounds: DEFAULT_XRAY_OUTBOUNDS,
       dns: {
         servers: ['1.1.1.1', '8.8.8.8'],
       },
